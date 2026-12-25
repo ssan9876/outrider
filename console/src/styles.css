@@ -67,6 +67,8 @@ dl { margin: 0; } dl > div { display: grid; grid-template-columns: 140px minmax(
 .error { color: var(--danger-ink); } .notice { border: 1px solid var(--warning); border-radius: 6px; padding: 10px 14px; background: var(--surface); }
 .field { display: grid; gap: 4px; margin-bottom: 14px; } .field > span { font-weight: 500; } .field input, .field select { width: 100%; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .check { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; } .check input { min-height: 0; }
+fieldset { border: 0; padding: 0; margin: 0 0 14px; } legend { font-weight: 500; padding: 0; margin-bottom: 6px; } fieldset .check { margin-bottom: 6px; }
+.table-wrap input[type=checkbox] { min-height: 0; margin: 2px 0 0; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 dialog { width: min(460px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 10px; padding: 22px; background: var(--surface); color: var(--ink); } dialog::backdrop { background: rgb(0 0 0 / .45); } dialog h2 { font-size: 18px; }
 .auth { width: min(360px, calc(100vw - 32px)); margin: 12vh auto 0; } .auth h1 { margin: 14px 0 8px; } .auth form { margin-top: 20px; } .auth .primary { width: 100%; }

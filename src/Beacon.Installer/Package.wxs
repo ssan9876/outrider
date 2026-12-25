@@ -1,0 +1,32 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- The same MSI serves every customer and holds no settings, so it can be signed once. install.cmd applies the configuration. -->
+  <Package Name="Beacon Agent" Manufacturer="Beacon" Version="$(var.ProductVersion)" UpgradeCode="0f7a5c1e-6a0b-4a53-8c0e-2f1b7d0c9a41">
+    <SummaryInformation Description="Beacon Agent" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of the Beacon agent is already installed." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Name="Beacon">
+        <Directory Id="AgentFolder" Name="Agent">
+          <Component>
+            <File Id="AgentExe" Name="beacon-agent.exe" Source="$(var.AgentExe)" KeyPath="yes" />
+            <ServiceInstall Name="BeaconAgent" DisplayName="Beacon Agent" Description="Reports this PC to the Beacon server and applies its management tasks."
+                            Type="ownProcess" Start="auto" ErrorControl="normal">
+              <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"
+                                  RestartServiceDelayInSeconds="60" ResetPeriodInDays="1" />
+            </ServiceInstall>
+            <ServiceControl Name="BeaconAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- A real uninstall removes the device's private key and settings. An upgrade keeps them. -->
+    <CustomAction Id="RemoveAgentData" FileRef="AgentExe" ExeCommand="remove" Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAgentData" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

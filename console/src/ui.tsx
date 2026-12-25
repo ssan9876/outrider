@@ -44,7 +44,7 @@ export const Field = ({ label, hint, children }: { label: string; hint?: string;
 
 const actions: Record<string, string> = {
   "device.enrolled": "Device enrolled", "device.enroll-rejected": "Enrollment rejected", "device.approved": "Device approved",
-  "device.revoked": "Device revoked", "device.deleted": "Device deleted", "device.tags-changed": "Tags changed",
+  "device.revoked": "Device revoked", "device.merged": "Device records merged", "device.deleted": "Device deleted", "device.tags-changed": "Tags changed",
   "device.certificate-renewed": "Certificate renewed", "enrollment-key.created": "Enrollment key created",
   "enrollment-key.revoked": "Enrollment key revoked", "user.login": "Signed in", "user.login-failed": "Sign-in failed",
   "user.locked": "Account locked", "user.created": "User created", "user.updated": "User updated",

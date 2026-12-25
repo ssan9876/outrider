@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ago, api, size, useApi, when, type DeviceDetail, type DeviceList, type Role } from "./api";
 import { Dialog, ErrorNote, Field, Form, PageHead, Status, Tags } from "./ui";
 
-export function Devices() {
+export function Devices({ role }: { role: Role }) {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const search = params.get("search") ?? "";
@@ -18,10 +18,23 @@ export function Devices() {
     const t = setTimeout(() => update({ search: typed }), 250);
     return () => clearTimeout(t);
   }, [typed]);
-  const { data, error } = useApi<DeviceList>(`/devices?${new URLSearchParams({ status, search, page: String(page) })}`, 15);
+  const { data, error, reload } = useApi<DeviceList>(`/devices?${new URLSearchParams({ status, search, page: String(page) })}`, 15);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const pending = role !== "Viewer" && status === "pending" ? data?.items.map(d => d.id) ?? [] : [];
+  const picked = chosen.filter(id => pending.includes(id));
+  const approve = () => {
+    setBusy(true);
+    api("/devices/approve", "POST", { ids: picked }).then(() => { setChosen([]); setActionError(undefined); reload(); }, (e: Error) => setActionError(e.message))
+      .finally(() => setBusy(false));
+  };
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   return <>
-    <PageHead title="Devices" note={data && `${data.total.toLocaleString()} ${data.total === 1 ? "device" : "devices"}`} />
+    <PageHead title="Devices" note={data && `${data.total.toLocaleString()} ${data.total === 1 ? "device" : "devices"}`}>
+      {pending.length > 0 && <button className="primary" disabled={!picked.length || busy} onClick={approve}>
+        {picked.length ? `Approve ${picked.length} selected` : "Approve selected"}</button>}
+    </PageHead>
     <div className="filters">
       <input type="search" aria-label="Search devices" placeholder="Name, user, IP, serial, OS or exact tag" value={typed} onChange={e => setTyped(e.target.value)} />
       <select aria-label="Status" value={status} onChange={e => update({ status: e.target.value })}>
@@ -29,11 +42,14 @@ export function Devices() {
         <option value="pending">Pending</option><option value="lowdisk">Under 10% disk free</option><option value="revoked">Revoked</option>
       </select>
     </div>
-    <ErrorNote message={error} />
+    <ErrorNote message={actionError ?? error} />
     {data && (data.items.length === 0 ? <section className="panel empty"><p>No devices match. Change the search or status filter.</p></section> :
       <div className="table-wrap"><table>
-        <thead><tr><th>Name</th><th>Status</th><th>Last seen</th><th>Operating system</th><th>User</th><th>IP address</th><th>Tags</th></tr></thead>
+        <thead><tr>{pending.length > 0 && <th><input type="checkbox" aria-label="Select all on this page" checked={picked.length === pending.length}
+          onChange={e => setChosen(e.target.checked ? pending : [])} /></th>}<th>Name</th><th>Status</th><th>Last seen</th><th>Operating system</th><th>User</th><th>IP address</th><th>Tags</th></tr></thead>
         <tbody>{data.items.map(d => <tr key={d.id}>
+          {pending.length > 0 && <td><input type="checkbox" aria-label={`Select ${d.hostname}`} checked={picked.includes(d.id)}
+            onChange={e => setChosen(e.target.checked ? [...picked, d.id] : picked.filter(x => x !== d.id))} /></td>}
           <td><Link to={`/devices/${d.id}`}>{d.hostname}</Link>{d.duplicate && <span className="tag warn" title="Another device has the same hardware ID">Possible duplicate</span>}</td>
           <td><Status status={d.status} online={d.online} /></td><td title={when(d.lastSeenAt)}>{ago(d.lastSeenAt)}</td>
           <td>{d.osName} {d.osVersion}</td><td>{d.loggedOnUser}</td><td>{d.lastIp}</td><td><Tags tags={d.tags} /></td></tr>)}</tbody>
@@ -50,11 +66,12 @@ export function DeviceDetailPage({ role }: { role: Role }) {
   const navigate = useNavigate();
   const { data: d, error, reload } = useApi<DeviceDetail>(`/devices/${id}`, 30);
   const [tab, setTab] = useState<typeof tabs[number]>("Overview");
-  const [dialog, setDialog] = useState<"tags" | "revoke" | "delete">();
+  const [dialog, setDialog] = useState<"tags" | "revoke" | "delete" | "merge">();
   const [filter, setFilter] = useState("");
   const [actionError, setActionError] = useState<string>();
   if (!d) return <><PageHead title="Device" /><ErrorNote message={error} /></>;
   const operator = role !== "Viewer", admin = role === "Administrator";
+  const older = d.status === "Revoked" ? undefined : d.duplicates.find(x => Date.parse(x.enrolledAt) < Date.parse(d.enrolledAt));
   const finish = () => { setDialog(undefined); reload(); };
   const software = d.software.filter(s => `${s.name} ${s.publisher ?? ""}`.toLowerCase().includes(filter.toLowerCase()));
   return <>
@@ -68,7 +85,8 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     </PageHead>
     <ErrorNote message={actionError ?? error} />
     {d.duplicates.length > 0 && <p className="notice">Same hardware ID as {d.duplicates.map((x, i) =>
-      <span key={x.id}>{i > 0 && ", "}<Link to={`/devices/${x.id}`}>{x.hostname}</Link></span>)}. This can happen after re-imaging. If one record is old, delete it.</p>}
+      <span key={x.id}>{i > 0 && ", "}<Link to={`/devices/${x.id}`}>{x.hostname}</Link></span>)}. {older ? "If this PC was re-imaged, merge the records to keep its history." : "If the PC was re-imaged, open the newer record to merge them."}
+      {admin && older && <> <button className="quiet" onClick={() => setDialog("merge")}>Merge records</button></>}</p>}
     <div className="tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
       {t === "Software" && ` (${d.software.length})`}{t === "Patches" && ` (${d.inventory?.patches.length ?? 0})`}</button>)}</div>
     {tab === "Overview" && <div className="columns">
@@ -96,6 +114,12 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     {dialog === "tags" && <Dialog title="Edit tags" close={() => setDialog(undefined)}><Form label="Save tags" cancel={() => setDialog(undefined)} submit={async f => {
       await api(`/devices/${id}/tags`, "PUT", { tags: String(f.get("tags")).split(",") }); finish();
     }}><Field label="Tags" hint="Separate tags with commas"><input name="tags" defaultValue={d.tags.join(", ")} autoFocus /></Field></Form></Dialog>}
+    {dialog === "merge" && older && <Dialog title={`Merge into ${older.hostname}?`} close={() => setDialog(undefined)}>
+      <p>Do this only if both records are the same physical PC. The older record, enrolled {when(older.enrolledAt)} and last seen {ago(older.lastSeenAt).toLowerCase()}, takes over this device's
+        name, identity and tags{d.status === "Pending" && ", which also approves it"}. This newer record is removed. This cannot be undone.</p>
+      <Form label="Merge records" cancel={() => setDialog(undefined)} submit={async () => {
+        await api(`/devices/${id}/merge`, "POST", { intoId: older.id }); setDialog(undefined); navigate(`/devices/${older.id}`);
+      }}>{null}</Form></Dialog>}
     {dialog === "revoke" && <Dialog title={`Revoke ${d.hostname}?`} close={() => setDialog(undefined)}><p>The server will stop accepting this device. This cannot be undone. To manage it again, enroll it with a new key.</p>
       <Form label="Revoke device" cancel={() => setDialog(undefined)} submit={async () => { await api(`/devices/${id}/revoke`, "POST"); finish(); }}>{null}</Form></Dialog>}
     {dialog === "delete" && <Dialog title={`Delete ${d.hostname}?`} close={() => setDialog(undefined)}><p>This removes the device and its inventory. Its agent will no longer be accepted. The audit log is kept.</p>

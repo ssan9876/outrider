@@ -1,0 +1,14 @@
+<!-- Builds on Windows only, so it is not part of Beacon.slnx. Use deploy/build.ps1. -->
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <InstallerPlatform Condition="'$(InstallerPlatform)' == ''">x64</InstallerPlatform>
+    <IntermediateOutputPath>obj\$(InstallerPlatform)\</IntermediateOutputPath>
+    <OutputName>beacon-agent-$(InstallerPlatform)</OutputName>
+    <!-- ICE61 objects to AllowSameVersionUpgrades, which lets a rebuilt package replace itself. -->
+    <SuppressIces>ICE61</SuppressIces>
+    <DefineConstants>AgentExe=$(AgentExe);ProductVersion=$(Version)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

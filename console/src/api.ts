@@ -23,20 +23,21 @@ export interface Inventory {
 export interface DeviceDetail extends Omit<DeviceRow, "duplicate"> {
   enrolledAt: string; enrolledWith?: string; bootTime?: string; osBuild?: string; architecture?: string; domain?: string;
   manufacturer?: string; model?: string; serialNumber?: string; hardwareId?: string; inventoryAt?: string;
-  duplicates: { id: string; hostname: string }[]; inventory?: Inventory;
+  duplicates: { id: string; hostname: string; enrolledAt: string; lastSeenAt?: string }[]; inventory?: Inventory;
   software: { name: string; version?: string; publisher?: string; installDate?: string }[];
 }
 export interface EnrollmentKey {
   id: string; name: string; maxUses: number; useCount: number; requireApproval: boolean; tags: string[];
   createdAt: string; createdBy: string; expiresAt: string; revokedAt?: string;
 }
+export interface PackageOptions { architectures: string[]; agentVersion?: string }
 export interface UserRow { id: string; username: string; role: Role; disabled: boolean; createdAt: string; lastLoginAt?: string }
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
-export async function api<T = void>(path: string, method = "GET", body?: unknown): Promise<T> {
+async function request(path: string, method: string, body?: unknown): Promise<Response> {
   let response: Response;
   try {
     response = await fetch("/api" + path, {
@@ -47,13 +48,30 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
   } catch {
     throw new ApiError("The server cannot be reached. Check your connection and try again.", 0);
   }
-  if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
+  if (response.ok) return response;
   if (response.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("signed-out"));
   const detail = await response.json().catch(() => null) as { error?: string } | null;
   throw new ApiError(detail?.error ?? {
     401: "Your session has ended. Sign in again.", 403: "Your role does not allow this.",
     404: "This item no longer exists.", 429: "Too many attempts. Wait a minute and try again.",
   }[response.status] ?? `The server returned an error (${response.status}).`, response.status);
+}
+
+export async function api<T = void>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const response = await request(path, method, body);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+export function save(content: Blob, name: string) {
+  const url = URL.createObjectURL(content);
+  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function download(path: string, body: unknown, name: string) {
+  const response = await request(path, "POST", body);
+  try { save(await response.blob(), name); }
+  catch { throw new ApiError("The download was interrupted. Its enrollment key was created, so revoke it and try again.", 0); }
 }
 
 /** Loads data and optionally refreshes it. Failed refreshes keep the last data on screen beside the error. */

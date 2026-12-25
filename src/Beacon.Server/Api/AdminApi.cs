@@ -18,6 +18,8 @@ public sealed record CreateUserRequest(string Username, string Password, UserRol
 public sealed record UpdateUserRequest(UserRole Role, bool Disabled, string? NewPassword);
 public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags);
 public sealed record TagsRequest(List<string> Tags);
+public sealed record ApproveRequest(List<Guid> Ids);
+public sealed record MergeRequest(Guid IntoId);
 
 public static class AdminApi
 {
@@ -43,11 +45,14 @@ public static class AdminApi
         api.MapGet("/devices", ListDevices);
         api.MapGet("/devices/{id:guid}", GetDevice);
         api.MapPost("/devices/{id:guid}/approve", ApproveDevice).RequireAuthorization(OperatorPolicy);
+        api.MapPost("/devices/approve", ApproveDevices).RequireAuthorization(OperatorPolicy);
+        api.MapPost("/devices/{id:guid}/merge", MergeDevice).RequireAuthorization(AdminPolicy);
         api.MapPut("/devices/{id:guid}/tags", SetTags).RequireAuthorization(OperatorPolicy);
         api.MapPost("/devices/{id:guid}/revoke", RevokeDevice).RequireAuthorization(AdminPolicy);
         api.MapDelete("/devices/{id:guid}", DeleteDevice).RequireAuthorization(AdminPolicy);
 
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
+        PackageApi.Map(admin);
         admin.MapGet("/enrollment-keys", ListKeys);
         admin.MapPost("/enrollment-keys", CreateKey);
         admin.MapPost("/enrollment-keys/{id:guid}/revoke", RevokeKey);
@@ -209,7 +214,7 @@ public static class AdminApi
         if (d is null) return Results.NotFound();
         var duplicates = d.HardwareId is null ? [] : await db.Devices.AsNoTracking()
             .Where(o => o.Id != id && o.HardwareId == d.HardwareId && o.Status != DeviceStatus.Revoked)
-            .Select(o => new { o.Id, o.Hostname }).ToListAsync();
+            .OrderBy(o => o.EnrolledAt).Select(o => new { o.Id, o.Hostname, o.EnrolledAt, o.LastSeenAt }).ToListAsync();
         return Results.Ok(new
         {
             d.Id, d.Hostname, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
@@ -228,6 +233,56 @@ public static class AdminApi
         device.Status = DeviceStatus.Active;
         db.AddAudit(http.Actor(), "device.approved", device.Hostname, ip: http.ClientIp());
         await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ApproveDevices(ApproveRequest request, BeaconDb db, HttpContext http)
+    {
+        if (request.Ids is not { Count: > 0 and <= 500 }) return Problem("Choose between 1 and 500 devices.");
+        var devices = await db.Devices.Where(d => request.Ids.Contains(d.Id) && d.Status == DeviceStatus.Pending).ToListAsync();
+        foreach (var device in devices)
+        {
+            device.Status = DeviceStatus.Active;
+            db.AddAudit(http.Actor(), "device.approved", device.Hostname, ip: http.ClientIp());
+        }
+        await db.SaveChangesAsync();
+        return Results.Ok(new { approved = devices.Count });
+    }
+
+    /// <summary>
+    /// After re-imaging, the same PC enrolls as a new device. Merging gives the older record the new identity, so its history
+    /// continues. A person decides, because the hardware ID is only what the device claims.
+    /// </summary>
+    private static async Task<IResult> MergeDevice(Guid id, MergeRequest request, BeaconDb db, HttpContext http)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var newer = await db.Devices.FindAsync(id);
+        var older = await db.Devices.FindAsync(request.IntoId);
+        if (newer is null || older is null) return Results.NotFound();
+        if (newer.Id == older.Id || newer.HardwareId is null || newer.HardwareId != older.HardwareId)
+            return Problem("Only records with the same hardware ID can be merged.", 409);
+        if (newer.Status == DeviceStatus.Revoked || older.Status == DeviceStatus.Revoked) return Problem("A revoked device cannot be merged.", 409);
+        if (newer.EnrolledAt <= older.EnrolledAt) return Problem("Merge the newer record into the older one.", 409);
+
+        // Certificates are unique in the database, so the newer record has to go first.
+        db.Devices.Remove(newer);
+        await db.SaveChangesAsync();
+        var oldName = older.Hostname;
+        older.CertThumbprint = newer.CertThumbprint;
+        older.NextCertThumbprint = newer.NextCertThumbprint;
+        older.Status = DeviceStatus.Active;
+        older.Hostname = newer.Hostname;
+        older.AgentVersion = newer.AgentVersion;
+        older.EnrolledWith = newer.EnrolledWith;
+        older.LastSeenAt = newer.LastSeenAt;
+        older.LastIp = newer.LastIp;
+        older.BootTime = newer.BootTime;
+        older.LoggedOnUser = newer.LoggedOnUser;
+        older.Tags = CleanTags([.. older.Tags, .. newer.Tags]);
+        older.InventoryHash = null; // The next check-in sends the re-imaged PC's inventory.
+        db.AddAudit(http.Actor(), "device.merged", older.Hostname, $"Re-imaged PC, previously {oldName}", http.ClientIp());
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return Results.NoContent();
     }
 
@@ -270,10 +325,17 @@ public static class AdminApi
 
     private static async Task<IResult> CreateKey(CreateKeyRequest request, BeaconDb db, ServerOptions options, CertificateAuthority ca, HttpContext http)
     {
+        var (error, config) = await AddKey(request, db, options, ca, http);
+        return error ?? Results.Ok(config);
+    }
+
+    public static async Task<(IResult? Error, AgentConfig? Config)> AddKey(CreateKeyRequest request, BeaconDb db, ServerOptions options,
+        CertificateAuthority ca, HttpContext http, string? purpose = null)
+    {
         var name = request.Name?.Replace("\0", "").Trim() ?? "";
-        if (name.Length is 0 or > 100) return Problem("Enter a name of up to 100 characters.");
-        if (request.MaxUses is < 1 or > 10_000) return Problem("The device limit must be between 1 and 10,000.");
-        if (request.ValidDays is < 1 or > 365) return Problem("The key must be valid for between 1 and 365 days.");
+        if (name.Length is 0 or > 100) return (Problem("Enter a name of up to 100 characters."), null);
+        if (request.MaxUses is < 1 or > 10_000) return (Problem("The device limit must be between 1 and 10,000."), null);
+        if (request.ValidDays is < 1 or > 365) return (Problem("The key must be valid for between 1 and 365 days."), null);
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var now = DateTimeOffset.UtcNow;
         db.EnrollmentKeys.Add(new EnrollmentKey
@@ -281,9 +343,9 @@ public static class AdminApi
             Name = name, KeyHash = AgentApi.HashKey(secret), MaxUses = request.MaxUses, RequireApproval = request.RequireApproval,
             Tags = CleanTags(request.Tags), CreatedAt = now, ExpiresAt = now.AddDays(request.ValidDays), CreatedBy = http.Actor(),
         });
-        db.AddAudit(http.Actor(), "enrollment-key.created", name, $"{request.MaxUses} devices, {request.ValidDays} days", http.ClientIp());
+        db.AddAudit(http.Actor(), "enrollment-key.created", name, $"{request.MaxUses} devices, {request.ValidDays} days{(purpose is null ? "" : ", " + purpose)}", http.ClientIp());
         await db.SaveChangesAsync();
-        return Results.Ok(new AgentConfig { ServerUrl = options.AgentUrl, ServerCaPem = ca.CaPem, EnrollmentKey = secret });
+        return (null, new AgentConfig { ServerUrl = options.AgentUrl, ServerCaPem = ca.CaPem, EnrollmentKey = secret });
     }
 
     private static async Task<IResult> RevokeKey(Guid id, BeaconDb db, HttpContext http)
@@ -357,7 +419,7 @@ public static class AdminApi
     private static List<string> CleanTags(List<string>? tags) =>
         [.. (tags ?? []).Select(t => t.Replace("\0", "").Trim()).Where(t => t.Length is > 0 and <= 50).Distinct(StringComparer.OrdinalIgnoreCase).Take(20)];
 
-    private static IResult Problem(string message, int status = 400) => Results.Json(new { error = message }, statusCode: status);
+    public static IResult Problem(string message, int status = 400) => Results.Json(new { error = message }, statusCode: status);
 
     public static string Actor(this HttpContext http) => http.User.Identity?.Name ?? "unknown";
 

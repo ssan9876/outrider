@@ -1,43 +1,50 @@
 import { useEffect, useState } from "react";
-import { ago, api, useApi, when, type AuditEntry, type EnrollmentKey, type Me, type Role, type UserRow } from "./api";
+import { ago, api, download, save, useApi, when, type AuditEntry, type EnrollmentKey, type Me, type PackageOptions, type Role, type UserRow } from "./api";
 import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
 
 export function Enrollment() {
   const { data, error, reload } = useApi<EnrollmentKey[]>("/enrollment-keys");
-  const [creating, setCreating] = useState(false);
+  const { data: options, error: optionsError } = useApi<PackageOptions>("/packages/options");
+  const [creating, setCreating] = useState<"package" | "key">();
+  const close = () => setCreating(undefined);
   const [config, setConfig] = useState<object>();
   const [revoking, setRevoking] = useState<EnrollmentKey>();
   const state = (k: EnrollmentKey) => k.revokedAt ? "Revoked" : Date.parse(k.expiresAt) < Date.now() ? "Expired" : k.useCount >= k.maxUses ? "Used up" : "Active";
-  function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: "application/json" }));
-    Object.assign(document.createElement("a"), { href: url, download: "agent-config.json" }).click();
-    URL.revokeObjectURL(url);
-  }
+  const architectures = options?.architectures ?? [];
   return <>
-    <PageHead title="Enrollment" note="Keys let new devices join this server."><button className="primary" onClick={() => setCreating(true)}>Create key</button></PageHead>
-    <ErrorNote message={error} />
-    {data && (data.length === 0 ? <section className="panel empty"><p>No enrollment keys yet. Create one to add your first device.</p></section> :
+    <PageHead title="Enrollment" note="An install package adds the agent to new PCs. Each package has its own key, which you can revoke here.">
+      <button onClick={() => setCreating("key")}>Create key only</button>
+      <button className="primary" disabled={!architectures.length} onClick={() => setCreating("package")}>Create install package</button></PageHead>
+    <ErrorNote message={error ?? optionsError} />
+    {options && !architectures.length && <p className="notice">This server has no agent installers, so it cannot create packages. Reinstall the server from a complete build.</p>}
+    {data && (data.length === 0 ? <section className="panel empty"><p>Nothing here yet. Create an install package to add your first devices.</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>State</th><th>Devices</th><th>Approval</th><th>Tags</th><th>Expires</th><th>Created by</th><th /></tr></thead>
         <tbody>{data.map(k => <tr key={k.id}><td>{k.name}</td><td>{state(k)}</td><td>{k.useCount} of {k.maxUses}</td><td>{k.requireApproval ? "Required" : "Automatic"}</td>
           <td><Tags tags={k.tags} /></td><td>{when(k.expiresAt)}</td><td>{k.createdBy}</td>
           <td>{state(k) === "Active" && <button className="quiet" onClick={() => setRevoking(k)}>Revoke</button>}</td></tr>)}</tbody></table></div>)}
-    {creating && <Dialog title="Create enrollment key" close={() => setCreating(false)}><Form label="Create key" cancel={() => setCreating(false)} submit={async f => {
-      setConfig(await api<object>("/enrollment-keys", "POST", {
+    {creating && <Dialog title={creating === "package" ? "Create install package" : "Create enrollment key"} close={close}>
+      <Form label={creating === "package" ? "Create and download" : "Create key"} cancel={close} submit={async f => {
+      const key = {
         name: f.get("name"), maxUses: Number(f.get("maxUses")), validDays: Number(f.get("validDays")),
         requireApproval: f.get("requireApproval") === "on", tags: String(f.get("tags")).split(","),
-      }));
-      setCreating(false);
-      reload();
+      };
+      if (creating === "package") await download("/packages", { ...key, architectures: f.getAll("architecture") }, "beacon-agent-package.zip").finally(reload);
+      else { setConfig(await api<object>("/enrollment-keys", "POST", key)); reload(); }
+      close();
     }}>
+      {creating === "package" && <p className="muted">The zip works with any imaging tool: run <code>install.cmd</code> as administrator. For use inside an image, run <code>install.cmd /image</code>.</p>}
       <Field label="Name"><input name="name" required maxLength={100} autoFocus placeholder="Accounting PCs" /></Field>
       <div className="pair"><Field label="Device limit"><input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></Field>
         <Field label="Valid for (days)"><input name="validDays" type="number" min={1} max={365} defaultValue={7} required /></Field></div>
       <Field label="Tags for new devices" hint="Separate tags with commas"><input name="tags" /></Field>
       <label className="check"><input type="checkbox" name="requireApproval" defaultChecked />Require approval for each device</label>
+      {creating === "package" && <fieldset><legend>Processor types</legend>{architectures.map(a => <label className="check" key={a}>
+        <input type="checkbox" name="architecture" value={a} defaultChecked={a === "x64" || architectures.length === 1} />{a === "x64" ? "Intel and AMD (x64)" : "Arm (arm64)"}</label>)}
+        <small className="muted">Agent version {options?.agentVersion}</small></fieldset>}
     </Form></Dialog>}
     {config && <Dialog title="Download the agent configuration" close={() => setConfig(undefined)}>
       <p>Put <code>agent-config.json</code> in the agent's data folder. It contains the enrollment key, which is shown only now, so store the file safely.</p>
-      <div className="form-actions"><button onClick={() => setConfig(undefined)}>Close</button><button className="primary" onClick={download}>Download file</button></div></Dialog>}
+      <div className="form-actions"><button onClick={() => setConfig(undefined)}>Close</button><button className="primary" onClick={() => save(new Blob([JSON.stringify(config, null, 2)], { type: "application/json" }), "agent-config.json")}>Download file</button></div></Dialog>}
     {revoking && <Dialog title={`Revoke ${revoking.name}?`} close={() => setRevoking(undefined)}><p>No more devices can join with this key. Devices that already joined are not affected.</p>
       <Form label="Revoke key" cancel={() => setRevoking(undefined)} submit={async () => { await api(`/enrollment-keys/${revoking.id}/revoke`, "POST"); setRevoking(undefined); reload(); }}>{null}</Form></Dialog>}
   </>;

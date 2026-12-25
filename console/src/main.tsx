@@ -53,7 +53,7 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
     <main>
       <Routes>
         <Route path="/" element={<Dashboard admin={admin} />} />
-        <Route path="/devices" element={<Devices />} />
+        <Route path="/devices" element={<Devices role={me.role} />} />
         <Route path="/devices/:id" element={<DeviceDetailPage role={me.role} />} />
         <Route path="/password" element={<ChangePassword />} />
         {admin && <><Route path="/enrollment" element={<Enrollment />} />
