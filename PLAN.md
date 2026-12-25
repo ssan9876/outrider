@@ -1,9 +1,8 @@
 # Tanium-style endpoint management: build plan
 
 Status 2026-12-25: phases 1 and 2 are built. Tested with the server on Ubuntu 24.04 (0.2.0) and Windows Server 2025 (0.1.0), the x64
-agent on Windows Server 2025 (install, upgrade, repeat install, certificate renewal, uninstall, and two clones of one image), and
-1,000 simulated devices. **Not tested yet:** the agent on Windows 11, the Arm64 agent, and the last step of the sysprep route
-(enrolling once first-run setup ends).
+agent on Windows Server 2025 (install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC), and 1,000 simulated devices.
+**Not tested yet:** the agent on Windows 11 and the Arm64 agent.
 
 ## 1. Decisions
 
