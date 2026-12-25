@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Development helper, run as root inside the project's WSL distro.
 #   linux-dev.sh test                 copy the source to the Linux disk and run the tests
+#                                     FILTER=Category=Load VERBOSITY=detailed runs the 1,000-device test
 #   linux-dev.sh migrate <Name>       add a database migration and copy it back
 #   linux-dev.sh publish              build a self-contained server into /root/beacon-src/out/server
 set -euo pipefail
@@ -12,7 +13,7 @@ cd "$work"
 case "${1:-test}" in
   test)
     BEACON_TEST_DB="Host=127.0.0.1;Port=5440;Database=postgres;Username=beacon;Password=$(cat "$src/.local/db-password")" \
-      dotnet test tests/Beacon.Tests --logger "console;verbosity=normal" ;;
+      dotnet test tests/Beacon.Tests --logger "console;verbosity=${VERBOSITY:-normal}" --filter "${FILTER:-Category!=Load}" ;;
   migrate)
     dotnet tool restore >/dev/null
     dotnet restore src/Beacon.Server >/dev/null

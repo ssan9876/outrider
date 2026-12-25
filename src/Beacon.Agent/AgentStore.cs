@@ -15,31 +15,64 @@ public sealed class AgentStore
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly string _configPath;
     private readonly string _statePath;
+    private readonly string _sealPath;
+    private readonly string _directory;
     private readonly bool _machine;
+
+    public static string DefaultDirectory { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Beacon", "Agent");
 
     public AgentStore(string directory)
     {
         using var me = WindowsIdentity.GetCurrent();
         _machine = new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator) || me.IsSystem;
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[]
-        {
-            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-            me.User!,
-        })
-            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        _directory = directory;
         var dir = new DirectoryInfo(directory);
-        if (dir.Exists) dir.SetAccessControl(security);
-        else { dir.Parent?.Create(); dir.Create(security); }
+        if (directory == DefaultDirectory)
+        {
+            if (!_machine) throw new UnauthorizedAccessException();
+            Secure(dir.Parent!, me.User!, usersCanRead: true);
+        }
+        Secure(dir, me.User!, usersCanRead: false);
         _configPath = Path.Combine(directory, "agent-config.json");
         _statePath = Path.Combine(directory, "state.json");
+        _sealPath = Path.Combine(directory, "sealed.json");
+    }
+
+    /// <summary>
+    /// Any user may create folders in ProgramData, so one that exists already could be a trap: its owner could swap the
+    /// server address later. A folder that administrators do not own is therefore discarded, not reused.
+    /// </summary>
+    private void Secure(DirectoryInfo dir, SecurityIdentifier me, bool usersCanRead)
+    {
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(true, false);
+        void Allow(SecurityIdentifier sid, FileSystemRights rights) => security.AddAccessRule(new FileSystemAccessRule(sid, rights,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        Allow(system, FileSystemRights.FullControl);
+        Allow(administrators, FileSystemRights.FullControl);
+        if (!_machine) Allow(me, FileSystemRights.FullControl);
+        if (usersCanRead) Allow(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute);
+        if (_machine) security.SetOwner(administrators);
+
+        if (dir.Exists && _machine)
+        {
+            var owner = dir.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+            var trusted = owner is SecurityIdentifier sid && (sid == system || sid == administrators || sid == me);
+            if (!trusted || dir.LinkTarget is not null) dir.Delete(recursive: dir.LinkTarget is null);
+            dir.Refresh();
+        }
+        if (dir.Exists) dir.SetAccessControl(security);
+        else { dir.Parent?.Create(); dir.Create(security); }
     }
 
     public AgentConfig? LoadConfig() => Load<AgentConfig>(_configPath);
     public AgentState? LoadState() => Load<AgentState>(_statePath);
+    public ImageSeal? LoadSeal() => Load<ImageSeal>(_sealPath);
+    public void SaveSeal(ImageSeal seal) => Save(_sealPath, seal);
+    public void ClearSeal() => File.Delete(_sealPath);
     public void SaveConfig(AgentConfig config) => Save(_configPath, config);
     public void SaveState(AgentState state) => Save(_statePath, state);
 
@@ -103,5 +136,11 @@ public sealed class AgentStore
     {
         if (LoadState() is { } state) RemoveCertificate(state.CertThumbprint);
         File.Delete(_statePath);
+    }
+
+    public void RemoveAll()
+    {
+        Reset();
+        Directory.Delete(_directory, recursive: true);
     }
 }

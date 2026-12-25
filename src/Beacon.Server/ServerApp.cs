@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Beacon.Server;
 
@@ -34,7 +35,11 @@ public static class ServerApp
         var ca = new CertificateAuthority(options);
 
         builder.Services.AddSingleton(options).AddSingleton(ca).AddSingleton<SetupToken>();
-        builder.Services.AddDbContext<BeaconDb>(o => o.UseNpgsql(options.Database));
+        // PostgreSQL allows 100 connections by default and so does Npgsql's pool, which leaves none spare when every
+        // device checks in at once. With a smaller pool the extra requests queue for a moment instead of failing.
+        var database = new NpgsqlConnectionStringBuilder(options.Database);
+        if (!database.ShouldSerialize("Maximum Pool Size")) database.MaxPoolSize = 40;
+        builder.Services.AddDbContext<BeaconDb>(o => o.UseNpgsql(database.ConnectionString));
         builder.Services.AddDataProtection().SetApplicationName("Beacon")
             .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataDirectory, "session-keys")));
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));

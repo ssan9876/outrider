@@ -20,11 +20,18 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         var failures = 0;
+        string? waiting = null;
         while (!stop.IsCancellationRequested)
         {
             TimeSpan delay;
             try
             {
+                if (WaitingFor() is { } reason)
+                {
+                    if (reason != waiting) log.LogInformation("{Reason}", waiting = reason);
+                    await Task.Delay(TimeSpan.FromSeconds(30), stop);
+                    continue;
+                }
                 delay = TimeSpan.FromSeconds((await RunOnceAsync(stop)).IntervalSeconds);
                 failures = 0;
             }
@@ -43,12 +50,48 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         }
     }
 
+    /// <summary>Why the agent must stay quiet for now, or null when it may contact the server.</summary>
+    private string? WaitingFor()
+    {
+        if (store.LoadConfig() is null) return "Waiting for a configuration.";
+        if (store.LoadSeal() is not { } seal) return null;
+        if (seal.ReleaseReason(InventoryCollector.HardwareId(), WindowsIdentityInfo.MachineSid(), WindowsIdentityInfo.SetupFinished()) is not { } reason)
+            return "Sealed for imaging. Waiting to be deployed to a PC.";
+        log.LogInformation("Leaving image mode because {Reason}.", reason);
+        store.ClearSeal();
+        return null;
+    }
+
     /// <summary>Enrolls if needed, checks in, and sends inventory when the server asks.</summary>
     public async Task<CheckInResponse> RunOnceAsync(CancellationToken cancel)
     {
-        var config = store.LoadConfig() ?? throw new InvalidOperationException("agent-config.json was not found in the agent's data folder.");
-        if (store.LoadState() is null) await EnrollAsync(config, cancel);
+        var config = store.LoadConfig()!;
+        CheckInResponse response;
+        if (store.LoadState() is null)
+        {
+            await EnrollAsync(config, cancel);
+            response = await CheckInAsync(config, cancel);
+        }
+        else
+        {
+            try { response = await CheckInAsync(config, cancel); }
+            catch (RejectedException) when (config.EnrollmentKey is not null)
+            {
+                // An administrator installed a new package on a device the server no longer accepts.
+                log.LogInformation("The server refused this device's identity. Enrolling again with the new key.");
+                ResetClient();
+                store.Reset();
+                await EnrollAsync(config, cancel);
+                response = await CheckInAsync(config, cancel);
+            }
+        }
+        // Only now is the key certainly not needed any more.
         if (config.EnrollmentKey is not null) store.SaveConfig(config with { EnrollmentKey = null });
+        return response with { IntervalSeconds = Math.Clamp(response.IntervalSeconds, 5, 3600) };
+    }
+
+    private async Task<CheckInResponse> CheckInAsync(AgentConfig config, CancellationToken cancel)
+    {
         var client = _client ??= Connect(config);
         if (_certificateExpires - DateTime.Now < RenewBefore)
         {
@@ -70,7 +113,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
             await client.PostAsync("/agent/inventory", _inventory, cancel);
             log.LogInformation("Inventory sent ({Count} programs).", _inventory.Inventory.Software.Count);
         }
-        return response with { IntervalSeconds = Math.Clamp(response.IntervalSeconds, 5, 3600) };
+        return response;
     }
 
     private async Task EnrollAsync(AgentConfig config, CancellationToken cancel)
