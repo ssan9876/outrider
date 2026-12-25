@@ -1,8 +1,9 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-25: phase 1 code written. The server is tested on Ubuntu 24.04 and Windows Server 2025, and the x64 agent on
-Windows Server 2025 (enroll, approve, inventory, restart). **Not tested yet:** the agent on Windows 11, the Arm64 agent,
-certificate renewal on Windows, an upgrade over an existing install, and load at 1,000 devices.
+Status 2026-12-25: phases 1 and 2 are built. Tested with the server on Ubuntu 24.04 (0.2.0) and Windows Server 2025 (0.1.0), the x64
+agent on Windows Server 2025 (install, upgrade, repeat install, certificate renewal, uninstall, and two clones of one image), and
+1,000 simulated devices. **Not tested yet:** the agent on Windows 11, the Arm64 agent, and the last step of the sysprep route
+(enrolling once first-run setup ends).
 
 ## 1. Decisions
 
@@ -68,12 +69,12 @@ Tanium clients or servers. Tanium's peer-to-peer client chain is not copied; 1,0
 
 ## 4. Working with an imaging tool
 
-The Installer Builder produces a zip with three files:
+The Installer Builder produces a zip with these files, plus a README:
 
 | File | Contents |
 |---|---|
-| `agent.msi` | Standard agent, identical for everyone, so it can be signed once |
-| `agent-config.json` | Server address, server certificate pin, enrollment key, group, tags, proxy, portal shortcut |
+| `beacon-agent-x64.msi` and/or `-arm64.msi` | Standard agent, identical for everyone, so it can be signed once |
+| `agent-config.json` | Server address, server certificate pin, enrollment key. Tags belong to the key on the server. Portal shortcut comes with phase 7 |
 | `install.cmd` | Silent install with standard exit codes (0 success, 3010 reboot needed) |
 
 The contract is simple: **run one silent command as administrator**. No plugin or API is needed, so it should

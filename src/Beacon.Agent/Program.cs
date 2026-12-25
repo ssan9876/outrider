@@ -3,6 +3,7 @@ using Beacon.Agent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.EventLog;
 
 var arguments = args.ToList();
 var data = AgentStore.DefaultDirectory;
@@ -46,6 +47,8 @@ catch (Exception e)
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory });
 builder.Services.AddWindowsService(o => o.ServiceName = Commands.ServiceName);
 builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
+// The event log records only warnings by default, but enrollment and image mode are worth seeing there too.
+builder.Logging.AddFilter<EventLogLoggerProvider>("Beacon", LogLevel.Information);
 builder.Services.AddSingleton(new AgentStore(data));
 builder.Services.AddHostedService<AgentWorker>();
 await builder.Build().RunAsync();
