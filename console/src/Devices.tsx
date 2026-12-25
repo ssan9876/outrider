@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { ago, api, size, useApi, when, type DeviceDetail, type DeviceList, type Role } from "./api";
+import { Dialog, ErrorNote, Field, Form, PageHead, Status, Tags } from "./ui";
+
+export function Devices() {
+  const [params, setParams] = useSearchParams();
+  const status = params.get("status") ?? "";
+  const search = params.get("search") ?? "";
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const [typed, setTyped] = useState(search);
+  const update = (next: Record<string, string>) => setParams(p => {
+    for (const [k, v] of Object.entries({ page: "", ...next })) v ? p.set(k, v) : p.delete(k);
+    return p;
+  }, { replace: true });
+  useEffect(() => {
+    if (typed === search) return;
+    const t = setTimeout(() => update({ search: typed }), 250);
+    return () => clearTimeout(t);
+  }, [typed]);
+  const { data, error } = useApi<DeviceList>(`/devices?${new URLSearchParams({ status, search, page: String(page) })}`, 15);
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  return <>
+    <PageHead title="Devices" note={data && `${data.total.toLocaleString()} ${data.total === 1 ? "device" : "devices"}`} />
+    <div className="filters">
+      <input type="search" aria-label="Search devices" placeholder="Name, user, IP, serial, OS or exact tag" value={typed} onChange={e => setTyped(e.target.value)} />
+      <select aria-label="Status" value={status} onChange={e => update({ status: e.target.value })}>
+        <option value="">All statuses</option><option value="online">Online</option><option value="offline">Offline</option>
+        <option value="pending">Pending</option><option value="lowdisk">Under 10% disk free</option><option value="revoked">Revoked</option>
+      </select>
+    </div>
+    <ErrorNote message={error} />
+    {data && (data.items.length === 0 ? <section className="panel empty"><p>No devices match. Change the search or status filter.</p></section> :
+      <div className="table-wrap"><table>
+        <thead><tr><th>Name</th><th>Status</th><th>Last seen</th><th>Operating system</th><th>User</th><th>IP address</th><th>Tags</th></tr></thead>
+        <tbody>{data.items.map(d => <tr key={d.id}>
+          <td><Link to={`/devices/${d.id}`}>{d.hostname}</Link>{d.duplicate && <span className="tag warn" title="Another device has the same hardware ID">Possible duplicate</span>}</td>
+          <td><Status status={d.status} online={d.online} /></td><td title={when(d.lastSeenAt)}>{ago(d.lastSeenAt)}</td>
+          <td>{d.osName} {d.osVersion}</td><td>{d.loggedOnUser}</td><td>{d.lastIp}</td><td><Tags tags={d.tags} /></td></tr>)}</tbody>
+      </table></div>)}
+    {pages > 1 && <div className="pager"><button disabled={page <= 1} onClick={() => update({ page: String(page - 1) })}>Previous</button>
+      <span>Page {page} of {pages}</span><button disabled={page >= pages} onClick={() => update({ page: String(page + 1) })}>Next</button></div>}
+  </>;
+}
+
+const tabs = ["Overview", "Software", "Patches"] as const;
+
+export function DeviceDetailPage({ role }: { role: Role }) {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { data: d, error, reload } = useApi<DeviceDetail>(`/devices/${id}`, 30);
+  const [tab, setTab] = useState<typeof tabs[number]>("Overview");
+  const [dialog, setDialog] = useState<"tags" | "revoke" | "delete">();
+  const [filter, setFilter] = useState("");
+  const [actionError, setActionError] = useState<string>();
+  if (!d) return <><PageHead title="Device" /><ErrorNote message={error} /></>;
+  const operator = role !== "Viewer", admin = role === "Administrator";
+  const finish = () => { setDialog(undefined); reload(); };
+  const software = d.software.filter(s => `${s.name} ${s.publisher ?? ""}`.toLowerCase().includes(filter.toLowerCase()));
+  return <>
+    <Link className="back" to="/devices">Devices</Link>
+    <PageHead title={d.hostname} note={<><Status status={d.status} online={d.online} /> Last seen {ago(d.lastSeenAt).toLowerCase()}</>}>
+      {operator && d.status === "Pending" && <button className="primary" onClick={() =>
+        api(`/devices/${id}/approve`, "POST").then(reload, (e: Error) => setActionError(e.message))}>Approve</button>}
+      {operator && <button onClick={() => setDialog("tags")}>Edit tags</button>}
+      {admin && d.status !== "Revoked" && <button onClick={() => setDialog("revoke")}>Revoke</button>}
+      {admin && <button onClick={() => setDialog("delete")}>Delete</button>}
+    </PageHead>
+    <ErrorNote message={actionError ?? error} />
+    {d.duplicates.length > 0 && <p className="notice">Same hardware ID as {d.duplicates.map((x, i) =>
+      <span key={x.id}>{i > 0 && ", "}<Link to={`/devices/${x.id}`}>{x.hostname}</Link></span>)}. This can happen after re-imaging. If one record is old, delete it.</p>}
+    <div className="tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
+      {t === "Software" && ` (${d.software.length})`}{t === "Patches" && ` (${d.inventory?.patches.length ?? 0})`}</button>)}</div>
+    {tab === "Overview" && <div className="columns">
+      <Facts title="System" rows={[["Operating system", [d.osName, d.osVersion].filter(Boolean).join(" ")], ["Build", d.osBuild], ["Architecture", d.architecture],
+        ["Domain", d.domain ?? (d.inventoryAt ? "Not joined" : undefined)], ["Signed-in user", d.loggedOnUser], ["Last started", d.bootTime && when(d.bootTime)]]} />
+      <Facts title="Hardware" rows={[["Manufacturer", d.manufacturer], ["Model", d.model], ["Serial number", d.serialNumber],
+        ["Processor", d.inventory?.cpu && `${d.inventory.cpu}${d.inventory.cpuCores ? ` (${d.inventory.cpuCores} cores)` : ""}`],
+        ["Memory", d.inventory?.memoryBytes ? size(d.inventory.memoryBytes) : undefined], ["BIOS", d.inventory?.biosVersion]]} />
+      <section className="panel"><h2>Disks</h2>{d.inventory?.disks.length ? d.inventory.disks.map(x => {
+        const used = 100 * (1 - x.freeBytes / x.sizeBytes);
+        return <div className="disk" key={x.name}><span>{x.name} {x.label}</span><span className="muted">{size(x.freeBytes)} free of {size(x.sizeBytes)}{used > 90 && ", low space"}</span>
+          <div className={`meter ${used > 90 ? "critical" : ""}`}><div style={{ width: `${used}%` }} /></div></div>;
+      }) : <p className="muted">No inventory yet.</p>}</section>
+      <section className="panel"><h2>Network</h2>{d.inventory?.networks.length ? <dl>{d.inventory.networks.map(n =>
+        <div key={n.name}><dt>{n.name}</dt><dd>{n.addresses.join(", ")}<br /><span className="muted">{n.macAddress}</span></dd></div>)}</dl> : <p className="muted">No inventory yet.</p>}</section>
+      <Facts title="Management" rows={[["Agent version", d.agentVersion], ["Enrolled", when(d.enrolledAt)], ["Enrollment key", d.enrolledWith],
+        ["Inventory updated", when(d.inventoryAt)], ["Tags", d.tags.join(", ") || "None"], ["Hardware ID", d.hardwareId]]} />
+    </div>}
+    {tab === "Software" && <><div className="filters"><input type="search" aria-label="Filter software" placeholder="Filter by name or publisher" value={filter} onChange={e => setFilter(e.target.value)} /></div>
+      <div className="table-wrap"><table><thead><tr><th>Name</th><th>Version</th><th>Publisher</th></tr></thead>
+        <tbody>{software.map((s, i) => <tr key={i}><td>{s.name}</td><td>{s.version}</td><td>{s.publisher}</td></tr>)}</tbody></table></div></>}
+    {tab === "Patches" && <div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>Installed</th></tr></thead>
+      <tbody>{d.inventory?.patches.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.description}</td><td>{p.installedOn}</td></tr>)}</tbody></table></div>}
+
+    {dialog === "tags" && <Dialog title="Edit tags" close={() => setDialog(undefined)}><Form label="Save tags" cancel={() => setDialog(undefined)} submit={async f => {
+      await api(`/devices/${id}/tags`, "PUT", { tags: String(f.get("tags")).split(",") }); finish();
+    }}><Field label="Tags" hint="Separate tags with commas"><input name="tags" defaultValue={d.tags.join(", ")} autoFocus /></Field></Form></Dialog>}
+    {dialog === "revoke" && <Dialog title={`Revoke ${d.hostname}?`} close={() => setDialog(undefined)}><p>The server will stop accepting this device. This cannot be undone. To manage it again, enroll it with a new key.</p>
+      <Form label="Revoke device" cancel={() => setDialog(undefined)} submit={async () => { await api(`/devices/${id}/revoke`, "POST"); finish(); }}>{null}</Form></Dialog>}
+    {dialog === "delete" && <Dialog title={`Delete ${d.hostname}?`} close={() => setDialog(undefined)}><p>This removes the device and its inventory. Its agent will no longer be accepted. The audit log is kept.</p>
+      <Form label="Delete device" cancel={() => setDialog(undefined)} submit={async () => { await api(`/devices/${id}`, "DELETE"); navigate("/devices"); }}>{null}</Form></Dialog>}
+  </>;
+}
+
+const Facts = ({ title, rows }: { title: string; rows: [string, string | undefined][] }) =>
+  <section className="panel"><h2>{title}</h2><dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="muted">Unknown</span>}</dd></div>)}</dl></section>;

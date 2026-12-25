@@ -1,0 +1,151 @@
+# Tanium-style endpoint management: build plan
+
+Status 2026-12-25: phase 1 code written. The server is tested on Ubuntu 24.04 and Windows Server 2025, and the x64 agent on
+Windows Server 2025 (enroll, approve, inventory, restart). **Not tested yet:** the agent on Windows 11, the Arm64 agent,
+certificate renewal on Windows, an upgrade over an existing install, and load at 1,000 devices.
+
+## 1. Decisions
+
+| Topic | Decision |
+|---|---|
+| Purpose | Real-time device visibility, scripts, software deployment, patching, self-service portal |
+| Imaging | **Not included.** Any imaging tool can install our agent (section 4) |
+| Relation to `sccm-clone` | Separate product: no shared code, server, database or agent |
+| Server | Windows Server or Linux, from one codebase |
+| Console | Browser only |
+| Clients | Windows first, Linux possibly later, macOS not planned |
+| Scale and network | 1,000 devices, LAN only |
+| Directory | On-premises AD, optional and read-only |
+
+"Tanium-style" means similar concepts with original code, name and artwork. It will not talk to real
+Tanium clients or servers. Tanium's peer-to-peer client chain is not copied; 1,000 devices do not need it.
+
+## 2. Architecture
+
+```
+ Admin console (browser) --HTTPS--+
+ Self-service portal -----HTTPS--+|
+                                 vv
+                     +---------------------------+
+                     | SERVER (Windows service   |      PostgreSQL
+                     |  or Linux systemd)        |<---> (local or remote)
+                     | API, jobs, live questions |
+                     | package files, AD sync    |----> AD (LDAPS, read-only)
+                     +-------------^-------------+
+                                   | outbound HTTPS only
+                     +-------------+-------------+
+                     | AGENT (Windows service)   |
+                     +---------------------------+
+```
+
+| Part | Choice | Why |
+|---|---|---|
+| Server and agent | C# / .NET 10 | Windows service and systemd support, good Windows API access |
+| Database | PostgreSQL | Same on both systems, comfortable at this scale |
+| Console and portal | React + TypeScript | Served by the server, nothing to install |
+| Agent installer | MSI, x64 and Arm64 | Works with GPO, imaging tools and silent installs |
+
+### How agents communicate
+- **Regular check-in**, every 60 seconds by default with random jitter. It reports status and collects
+  work, and it is the reliable path. At 1,000 devices this averages about 17 requests per second.
+- **Live connection**, opened outbound by the agent and kept open. This lets questions and "run now"
+  actions reach online devices in seconds. If it drops, the check-in still delivers the work.
+- Clients need no inbound firewall ports. Offline devices collect unexpired work when they return.
+
+## 3. Features
+
+- **Dashboard:** online/offline, patch compliance, failed jobs, OS versions, low disk, recent activity.
+- **Devices:** hardware, software, users, network, patches and job history, with search and tags.
+- **Live questions:** pick a sensor and a filter, such as "free disk space on Windows 11 PCs", and watch
+  answers arrive. Any answer can become a target for an action. Sensors ship built in; admins can write more.
+- **Groups:** manual, rule-based, or by AD OU/group.
+- **Actions:** run PowerShell or commands with live results, expiry and a concurrency limit.
+- **Software:** MSI/EXE/script packages with install, uninstall and detection rules, schedules and retries.
+- **Patching:** scan, approve, roll out in rings, maintenance windows, deadlines, reboot prompts.
+- **Self-service portal:** users install apps offered to them, optionally after admin approval.
+- **Installer Builder:** see section 4.
+- **Reports, alerts and audit log.**
+
+## 4. Working with an imaging tool
+
+The Installer Builder produces a zip with three files:
+
+| File | Contents |
+|---|---|
+| `agent.msi` | Standard agent, identical for everyone, so it can be signed once |
+| `agent-config.json` | Server address, server certificate pin, enrollment key, group, tags, proxy, portal shortcut |
+| `install.cmd` | Silent install with standard exit codes (0 success, 3010 reboot needed) |
+
+The contract is simple: **run one silent command as administrator**. No plugin or API is needed, so it should
+suit SCCM, MDT, Intune, Group Policy, the `sccm-clone` project, or a USB stick.
+
+**Method A: install after imaging (recommended).** The imaging tool runs `install.cmd` as a late step in
+full Windows, after rename and domain join. The key never sits in a stored image, and the image never holds an old agent.
+
+**Method B: bake into the image.** `install.cmd /image` installs the agent sealed:
+1. It records the reference PC's hardware identity and does not enroll or contact the server.
+2. It stays sealed when the reference PC restarts.
+3. After deployment, it enrolls once Windows setup has finished and it sees different hardware or a
+   newly generalized (sysprep) Windows. An admin can also unseal it by command.
+4. It creates its own unique key at that point, so clones never share an identity.
+
+**Re-imaged devices** are matched by hardware identity and offered for merging into the existing record, so
+history is kept. Suspected duplicates are flagged, not merged silently.
+
+## 5. Active Directory
+
+Optional, using a low-privilege account over LDAPS. Works from either server OS.
+
+- Console sign-in, with AD groups mapped to roles
+- Computer, OU and group sync for targeting
+- Coverage report: AD computers with no agent, plus stale or disabled computers
+- Automatic enrollment approval, where an AD match is **combined with a valid key**. A computer name alone
+  is easy to fake, so it is never enough
+- Portal single sign-on and apps by AD group
+- One local emergency admin account, for when AD is down
+
+## 6. Security
+
+The server can run code as SYSTEM on every device, so these ship with the feature they protect:
+
+- TLS everywhere; each agent holds its own private key and certificate, and can be revoked.
+- Enrollment keys expire, have a device limit, and can be revoked. New devices can require approval.
+- Jobs are signed, addressed to specific devices and expire. Agents reject altered, replayed or misaddressed jobs.
+- Package files are checked by SHA-256 before running.
+- Roles are scoped to device groups. Every admin action goes to the audit log.
+- Large actions show the device count and need confirmation; optional second-admin approval.
+- Secrets are encrypted at rest. No default passwords. MFA before use on real devices.
+
+## 7. Build phases
+
+| # | Phase | Done when |
+|---|---|---|
+| 1 | **Foundation:** server, database, local sign-in, roles, audit log, agent enrollment, check-in, inventory, dashboard | A Windows PC enrolls and shows inventory; the server runs on both Windows and Linux |
+| 2 | **Installer Builder:** MSI, config, image mode, approval | A PC installs from the zip silently; two clones of one image enroll as two devices |
+| 3 | **Active Directory:** sign-in, sync, coverage report | You sign in with a test-domain account and see which computers lack the agent |
+| 4 | **Live questions and actions** | A question returns answers in seconds; a script runs on a chosen group |
+| 5 | **Software deployment** | A package installs on a schedule, with success and failure shown per device |
+| 6 | **Patching** | A test ring is patched in its maintenance window, then promoted to the next ring |
+| 7 | **Self-service portal** | A user signs in and installs an approved app without admin rights |
+| 8 | **Hardening:** MFA, alerts, reports, agent self-update, backup/restore, upgrades, security review | Simulated 1,000-agent load test passes |
+| 9 | **Linux agent** | Planned separately |
+
+## 8. Risks
+
+| Risk | Handling |
+|---|---|
+| **Large downloads.** 500 MB to 1,000 PCs takes over an hour on a fully used 1 Gbps link | Staggered starts, bandwidth limits, resumable downloads. Cache servers later if needed |
+| **Patch policy conflicts.** GPO, WSUS or an SCCM client may already control updates | Detect and warn. Patching stays off until an admin chooses which tool is in charge |
+| **Two management agents on a PC** | Check for pending reboots and running installs first. Do not assign the same app or patches in both tools |
+| **Bad script or patch sent widely** | Rings, concurrency limits, automatic stop on failure rate |
+| **Bad agent update cuts off devices** | Staged rollout, automatic rollback if the new version cannot check in |
+| **Unsigned agent** can trigger security warnings | Fine for the lab; get a code-signing certificate before wider use |
+
+## 9. Needed for testing
+
+- PostgreSQL and a Linux environment (WSL is present on this PC)
+- One or more Windows test VMs that can be safely reset
+- From phase 3: test-domain address, a read-only account, and its LDAPS certificate
+
+This PC is Arm64, so x64 agent builds also need testing on an x64 machine. Its Smart App Control blocks unsigned local
+builds, so the agent and the Windows server must be tested on another Windows machine or VM.

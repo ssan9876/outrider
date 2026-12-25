@@ -1,0 +1,86 @@
+import { useEffect, useState } from "react";
+import { ago, api, useApi, when, type AuditEntry, type EnrollmentKey, type Me, type Role, type UserRow } from "./api";
+import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
+
+export function Enrollment() {
+  const { data, error, reload } = useApi<EnrollmentKey[]>("/enrollment-keys");
+  const [creating, setCreating] = useState(false);
+  const [config, setConfig] = useState<object>();
+  const [revoking, setRevoking] = useState<EnrollmentKey>();
+  const state = (k: EnrollmentKey) => k.revokedAt ? "Revoked" : Date.parse(k.expiresAt) < Date.now() ? "Expired" : k.useCount >= k.maxUses ? "Used up" : "Active";
+  function download() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: "application/json" }));
+    Object.assign(document.createElement("a"), { href: url, download: "agent-config.json" }).click();
+    URL.revokeObjectURL(url);
+  }
+  return <>
+    <PageHead title="Enrollment" note="Keys let new devices join this server."><button className="primary" onClick={() => setCreating(true)}>Create key</button></PageHead>
+    <ErrorNote message={error} />
+    {data && (data.length === 0 ? <section className="panel empty"><p>No enrollment keys yet. Create one to add your first device.</p></section> :
+      <div className="table-wrap"><table><thead><tr><th>Name</th><th>State</th><th>Devices</th><th>Approval</th><th>Tags</th><th>Expires</th><th>Created by</th><th /></tr></thead>
+        <tbody>{data.map(k => <tr key={k.id}><td>{k.name}</td><td>{state(k)}</td><td>{k.useCount} of {k.maxUses}</td><td>{k.requireApproval ? "Required" : "Automatic"}</td>
+          <td><Tags tags={k.tags} /></td><td>{when(k.expiresAt)}</td><td>{k.createdBy}</td>
+          <td>{state(k) === "Active" && <button className="quiet" onClick={() => setRevoking(k)}>Revoke</button>}</td></tr>)}</tbody></table></div>)}
+    {creating && <Dialog title="Create enrollment key" close={() => setCreating(false)}><Form label="Create key" cancel={() => setCreating(false)} submit={async f => {
+      setConfig(await api<object>("/enrollment-keys", "POST", {
+        name: f.get("name"), maxUses: Number(f.get("maxUses")), validDays: Number(f.get("validDays")),
+        requireApproval: f.get("requireApproval") === "on", tags: String(f.get("tags")).split(","),
+      }));
+      setCreating(false);
+      reload();
+    }}>
+      <Field label="Name"><input name="name" required maxLength={100} autoFocus placeholder="Accounting PCs" /></Field>
+      <div className="pair"><Field label="Device limit"><input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></Field>
+        <Field label="Valid for (days)"><input name="validDays" type="number" min={1} max={365} defaultValue={7} required /></Field></div>
+      <Field label="Tags for new devices" hint="Separate tags with commas"><input name="tags" /></Field>
+      <label className="check"><input type="checkbox" name="requireApproval" defaultChecked />Require approval for each device</label>
+    </Form></Dialog>}
+    {config && <Dialog title="Download the agent configuration" close={() => setConfig(undefined)}>
+      <p>Put <code>agent-config.json</code> in the agent's data folder. It contains the enrollment key, which is shown only now, so store the file safely.</p>
+      <div className="form-actions"><button onClick={() => setConfig(undefined)}>Close</button><button className="primary" onClick={download}>Download file</button></div></Dialog>}
+    {revoking && <Dialog title={`Revoke ${revoking.name}?`} close={() => setRevoking(undefined)}><p>No more devices can join with this key. Devices that already joined are not affected.</p>
+      <Form label="Revoke key" cancel={() => setRevoking(undefined)} submit={async () => { await api(`/enrollment-keys/${revoking.id}/revoke`, "POST"); setRevoking(undefined); reload(); }}>{null}</Form></Dialog>}
+  </>;
+}
+
+const RoleSelect = ({ value }: { value?: Role }) => <Field label="Role"><select name="role" defaultValue={value ?? "Viewer"}>
+  <option value="Viewer">Viewer: can look but not change</option><option value="Operator">Operator: can approve and tag devices</option>
+  <option value="Administrator">Administrator: full access</option></select></Field>;
+
+export function Users({ me }: { me: Me }) {
+  const { data, error, reload } = useApi<UserRow[]>("/users");
+  const [editing, setEditing] = useState<UserRow | "new">();
+  const close = () => setEditing(undefined);
+  return <>
+    <PageHead title="Users"><button className="primary" onClick={() => setEditing("new")}>Add user</button></PageHead>
+    <ErrorNote message={error} />
+    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>State</th><th>Last sign-in</th><th /></tr></thead>
+      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.role}</td><td>{u.disabled ? "Disabled" : "Enabled"}</td><td>{ago(u.lastLoginAt)}</td>
+        <td>{u.username !== me.username && <button className="quiet" onClick={() => setEditing(u)}>Edit</button>}</td></tr>)}</tbody></table></div>}
+    {editing === "new" && <Dialog title="Add user" close={close}><Form label="Add user" cancel={close} submit={async f => {
+      await api("/users", "POST", { username: f.get("username"), password: f.get("password"), role: f.get("role") }); close(); reload();
+    }}><Field label="Username"><input name="username" required autoFocus autoComplete="off" /></Field>
+      <Field label="Password" hint="At least 12 characters"><input name="password" type="password" minLength={12} required autoComplete="new-password" /></Field><RoleSelect /></Form></Dialog>}
+    {editing && editing !== "new" && <Dialog title={`Edit ${editing.username}`} close={close}><Form label="Save changes" cancel={close} submit={async f => {
+      await api(`/users/${editing.id}`, "PUT", { role: f.get("role"), disabled: f.get("disabled") === "on", newPassword: f.get("password") || null }); close(); reload();
+    }}><RoleSelect value={editing.role} />
+      <Field label="New password" hint="Leave empty to keep the current one"><input name="password" type="password" minLength={12} autoComplete="new-password" /></Field>
+      <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />Disable this account</label></Form></Dialog>}
+  </>;
+}
+
+export function Audit() {
+  const [rows, setRows] = useState<AuditEntry[]>([]);
+  const [more, setMore] = useState(true);
+  const [error, setError] = useState<string>();
+  const load = (before?: number) => api<AuditEntry[]>(`/audit${before ? `?before=${before}` : ""}`).then(
+    next => { setRows(r => before ? [...r, ...next] : next); setMore(next.length === 100); }, (e: Error) => setError(e.message));
+  useEffect(() => { void load(); }, []);
+  return <>
+    <PageHead title="Audit log" />
+    <ErrorNote message={error} />
+    <div className="table-wrap"><table><thead><tr><th>Time</th><th>Action</th><th>By</th><th>Target</th><th>Detail</th><th>From</th></tr></thead>
+      <tbody>{rows.map(a => <tr key={a.id}><td>{when(a.at)}</td><td>{actionName(a)}</td><td>{a.actor}</td><td>{a.target}</td><td>{a.detail}</td><td>{a.ip}</td></tr>)}</tbody></table></div>
+    {more && rows.length > 0 && <div className="pager"><button onClick={() => load(rows.at(-1)!.id)}>Load older entries</button></div>}
+  </>;
+}

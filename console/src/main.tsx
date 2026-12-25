@@ -1,0 +1,67 @@
+import { StrictMode, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router";
+import { api, ApiError, type Me } from "./api";
+import { ChangePassword, Login, Setup } from "./Auth";
+import { Dashboard } from "./Dashboard";
+import { DeviceDetailPage, Devices } from "./Devices";
+import { Audit, Enrollment, Users } from "./Admin";
+import { ErrorNote, PageHead } from "./ui";
+import "./styles.css";
+
+type Session = { kind: "loading" } | { kind: "setup" } | { kind: "login" } | { kind: "error"; message: string } | { kind: "in"; me: Me };
+
+function App() {
+  const [session, setSession] = useState<Session>({ kind: "loading" });
+  async function refresh() {
+    try {
+      if ((await api<{ required: boolean }>("/setup")).required) return setSession({ kind: "setup" });
+      setSession({ kind: "in", me: await api<Me>("/auth/me") });
+    } catch (e) {
+      setSession(e instanceof ApiError && e.status === 401 ? { kind: "login" } : { kind: "error", message: (e as Error).message });
+    }
+  }
+  useEffect(() => {
+    void refresh();
+    const out = () => setSession({ kind: "login" });
+    window.addEventListener("signed-out", out);
+    return () => window.removeEventListener("signed-out", out);
+  }, []);
+
+  switch (session.kind) {
+    case "loading": return null;
+    case "setup": return <Setup done={refresh} />;
+    case "login": return <Login done={refresh} />;
+    case "error": return <main className="auth"><ErrorNote message={session.message} /><button onClick={refresh}>Try again</button></main>;
+    case "in": return <Shell me={session.me} signOut={() => api("/auth/logout", "POST").finally(refresh)} />;
+  }
+}
+
+function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
+  const admin = me.role === "Administrator";
+  const { pathname } = useLocation();
+  useEffect(() => { void window.scrollTo(0, 0); }, [pathname]);
+  return <div className="shell">
+    <nav className="side" aria-label="Main">
+      <div className="brand"><img src="/icon.svg" alt="" width="26" height="26" />Beacon</div>
+      <NavLink to="/" end>Dashboard</NavLink>
+      <NavLink to="/devices">Devices</NavLink>
+      {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink></>}
+      <div className="account"><NavLink to="/password"><strong>{me.username}</strong><small>{me.role}</small></NavLink>
+        <button className="quiet" onClick={signOut}>Sign out</button></div>
+    </nav>
+    <main>
+      <Routes>
+        <Route path="/" element={<Dashboard admin={admin} />} />
+        <Route path="/devices" element={<Devices />} />
+        <Route path="/devices/:id" element={<DeviceDetailPage role={me.role} />} />
+        <Route path="/password" element={<ChangePassword />} />
+        {admin && <><Route path="/enrollment" element={<Enrollment />} />
+          <Route path="/users" element={<Users me={me} />} /><Route path="/audit" element={<Audit />} /></>}
+        <Route path="*" element={<PageHead title="Page not found" note="Choose a page from the menu." />} />
+      </Routes>
+    </main>
+  </div>;
+}
+
+createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>);

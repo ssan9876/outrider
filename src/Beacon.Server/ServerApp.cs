@@ -1,0 +1,132 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Beacon.Server.Api;
+using Beacon.Server.Data;
+using Beacon.Server.Security;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.EntityFrameworkCore;
+
+namespace Beacon.Server;
+
+public static class ServerApp
+{
+    public static WebApplication Build(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            // Services start in a system folder, so files are located relative to the program.
+            ContentRootPath = AppContext.BaseDirectory,
+        });
+        builder.Host.UseWindowsService(o => o.ServiceName = "BeaconServer").UseSystemd();
+
+        // settings.json sits in the protected data directory, so it is the right place for the database password.
+        var dataDirectory = ServerOptions.ResolveDataDirectory(builder.Configuration["Beacon:DataDirectory"]);
+        builder.Configuration.AddJsonFile(Path.Combine(dataDirectory, "settings.json"), optional: true);
+        builder.Configuration.AddEnvironmentVariables().AddCommandLine(args);
+        var options = new ServerOptions();
+        builder.Configuration.GetSection("Beacon").Bind(options);
+        options.ApplyDefaults();
+        ProtectedDirectory.Ensure(options.DataDirectory);
+        var ca = new CertificateAuthority(options);
+
+        builder.Services.AddSingleton(options).AddSingleton(ca).AddSingleton<SetupToken>();
+        builder.Services.AddDbContext<BeaconDb>(o => o.UseNpgsql(options.Database));
+        builder.Services.AddDataProtection().SetApplicationName("Beacon")
+            .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataDirectory, "session-keys")));
+        builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
+        {
+            o.Cookie.Name = "__Host-beacon";
+            o.Cookie.HttpOnly = true;
+            o.Cookie.SameSite = SameSiteMode.Strict;
+            o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            o.ExpireTimeSpan = TimeSpan.FromHours(8);
+            o.Events.OnValidatePrincipal = AdminApi.ValidateSession;
+            o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
+            o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
+        });
+        builder.Services.AddAuthorizationBuilder()
+            .AddPolicy(AdminApi.OperatorPolicy, p => p.RequireRole(nameof(UserRole.Operator), nameof(UserRole.Administrator)))
+            .AddPolicy(AdminApi.AdminPolicy, p => p.RequireRole(nameof(UserRole.Administrator)));
+
+        builder.Services.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            void PerAddress(string policy, int perMinute) => o.AddPolicy(policy, http => RateLimitPartition.GetFixedWindowLimiter(
+                http.ClientIp() ?? "", _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }));
+            PerAddress("login", 20);
+            PerAddress("enroll", 30);
+        });
+
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            k.AddServerHeader = false;
+            k.Limits.MaxRequestBodySize = 10 * 1024 * 1024;
+            var custom = options.ConsoleCertificatePath.Length > 0
+                ? X509CertificateLoader.LoadPkcs12FromFile(options.ConsoleCertificatePath, options.ConsoleCertificatePassword) : null;
+            k.ListenAnyIP(options.ConsolePort, l => l.UseHttps(h => h.ServerCertificateSelector = (_, _) => custom ?? ca.ServerCertificate));
+            k.ListenAnyIP(options.AgentPort, l => l.UseHttps(h =>
+            {
+                h.ServerCertificateSelector = (_, _) => ca.ServerCertificate;
+                // Optional at the TLS layer only because a device has no certificate until it enrolls.
+                h.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+                h.ClientCertificateValidation = (cert, _, _) => ca.IsValidDeviceCertificate(cert);
+            }));
+        });
+
+        var app = builder.Build();
+
+        // The two ports are separate surfaces: a firewall rule for one must not expose the other.
+        app.Use(async (http, next) =>
+        {
+            var agentPath = http.Request.Path.StartsWithSegments("/agent");
+            if (agentPath != (http.Connection.LocalPort == options.AgentPort))
+            {
+                http.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            var headers = http.Response.Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.XFrameOptions = "DENY";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+            if (http.Request.Path.StartsWithSegments("/api"))
+            {
+                headers.CacheControl = "no-store";
+                // Browsers cannot send a custom header cross-site without permission, which blocks forged requests.
+                if (!HttpMethods.IsGet(http.Request.Method) && !http.Request.Headers.ContainsKey("X-Beacon"))
+                {
+                    http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+            }
+            await next(http);
+        });
+        app.UseStaticFiles();
+        app.UseRouting();
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        AgentApi.Map(app);
+        AdminApi.Map(app);
+        app.Map("/api/{**rest}", () => Results.NotFound());
+        app.MapFallbackToFile("index.html");
+        return app;
+    }
+
+    public static async Task PrepareAsync(WebApplication app)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BeaconDb>();
+        await db.Database.MigrateAsync();
+        if (await db.Users.AnyAsync()) return;
+        var token = app.Services.GetRequiredService<SetupToken>();
+        token.Create();
+        app.Logger.LogWarning("First-time setup: open the console and enter the token stored in {Path}", token.FilePath);
+    }
+}

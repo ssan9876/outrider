@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Beacon.Agent/Beacon.Agent.csproj" />
+    <Project Path="src/Beacon.Contracts/Beacon.Contracts.csproj" />
+    <Project Path="src/Beacon.Server/Beacon.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Beacon.Tests/Beacon.Tests.csproj" />
+  </Folder>
+</Solution>

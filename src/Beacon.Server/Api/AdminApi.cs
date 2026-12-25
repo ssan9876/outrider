@@ -1,0 +1,369 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Beacon.Contracts;
+using Beacon.Server.Data;
+using Beacon.Server.Security;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace Beacon.Server.Api;
+
+public sealed record SetupRequest(string Token, string Username, string Password);
+public sealed record LoginRequest(string Username, string Password);
+public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+public sealed record CreateUserRequest(string Username, string Password, UserRole Role);
+public sealed record UpdateUserRequest(UserRole Role, bool Disabled, string? NewPassword);
+public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags);
+public sealed record TagsRequest(List<string> Tags);
+
+public static class AdminApi
+{
+    public const string OperatorPolicy = "operator";
+    public const string AdminPolicy = "admin";
+    private const int MaxFailedLogins = 5;
+    private static readonly PasswordHasher<User> Hasher = new();
+    private static readonly User Nobody = new() { Username = "", NormalizedUsername = "" };
+    private static readonly string DummyHash = Hasher.HashPassword(Nobody, Guid.NewGuid().ToString());
+
+    public static void Map(WebApplication app)
+    {
+        var open = app.MapGroup("/api");
+        open.MapGet("/setup", async (BeaconDb db) => new { required = !await db.Users.AnyAsync() });
+        open.MapPost("/setup", Setup).RequireRateLimiting("login");
+        open.MapPost("/auth/login", Login).RequireRateLimiting("login");
+
+        var api = app.MapGroup("/api").RequireAuthorization();
+        api.MapGet("/auth/me", (ClaimsPrincipal u) => new { username = u.Identity!.Name, role = u.FindFirstValue(ClaimTypes.Role) });
+        api.MapPost("/auth/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
+        api.MapPost("/auth/password", ChangePassword).RequireRateLimiting("login");
+        api.MapGet("/dashboard", Dashboard);
+        api.MapGet("/devices", ListDevices);
+        api.MapGet("/devices/{id:guid}", GetDevice);
+        api.MapPost("/devices/{id:guid}/approve", ApproveDevice).RequireAuthorization(OperatorPolicy);
+        api.MapPut("/devices/{id:guid}/tags", SetTags).RequireAuthorization(OperatorPolicy);
+        api.MapPost("/devices/{id:guid}/revoke", RevokeDevice).RequireAuthorization(AdminPolicy);
+        api.MapDelete("/devices/{id:guid}", DeleteDevice).RequireAuthorization(AdminPolicy);
+
+        var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
+        admin.MapGet("/enrollment-keys", ListKeys);
+        admin.MapPost("/enrollment-keys", CreateKey);
+        admin.MapPost("/enrollment-keys/{id:guid}/revoke", RevokeKey);
+        admin.MapGet("/users", async (BeaconDb db) => await db.Users.OrderBy(u => u.NormalizedUsername)
+            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt }).ToListAsync());
+        admin.MapPost("/users", CreateUser);
+        admin.MapPut("/users/{id:guid}", UpdateUser);
+        admin.MapGet("/audit", async (BeaconDb db, long? before) => await db.Audit.AsNoTracking()
+            .Where(a => before == null || a.Id < before).OrderByDescending(a => a.Id).Take(100).ToListAsync());
+    }
+
+    // ---- Sign-in ----
+
+    private static async Task<IResult> Setup(SetupRequest request, BeaconDb db, SetupToken token, HttpContext http)
+    {
+        if (!token.Matches(request.Token)) return Problem("The setup token is not correct.", 403);
+        if (CheckUsername(request.Username) is { } nameError) return Problem(nameError);
+        if (CheckPassword(request.Password) is { } passwordError) return Problem(passwordError);
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlRawAsync("""LOCK TABLE "Users" IN EXCLUSIVE MODE""");
+        if (await db.Users.AnyAsync()) return Problem("Setup is already complete.", 409);
+        var user = NewUser(request.Username, request.Password, UserRole.Administrator);
+        user.LastLoginAt = user.CreatedAt;
+        db.Users.Add(user);
+        db.AddAudit(user.Username, "setup.completed", user.Username, ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        token.Delete();
+        await SignIn(http, user);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> Login(LoginRequest request, BeaconDb db, HttpContext http)
+    {
+        const string failed = "The username or password is incorrect, or the account is locked.";
+        var name = (request.Username ?? "").Replace("\0", "").Trim();
+        if (name.Length > 64) name = name[..64];
+        var normalized = name.ToLowerInvariant();
+        var user = await db.Users.SingleOrDefaultAsync(u => u.NormalizedUsername == normalized);
+        // Always do the hash work, so response time does not reveal which accounts exist.
+        var result = Hasher.VerifyHashedPassword(user ?? Nobody, user?.PasswordHash ?? DummyHash, request.Password ?? "");
+        var now = DateTimeOffset.UtcNow;
+        if (user is null || user.Disabled || user.LockedUntil > now || result == PasswordVerificationResult.Failed)
+        {
+            if (user is { Disabled: false } && !(user.LockedUntil > now) && ++user.FailedLogins >= MaxFailedLogins)
+            {
+                user.LockedUntil = now.AddMinutes(15);
+                user.FailedLogins = 0;
+                db.AddAudit(user.Username, "user.locked", user.Username, "Too many failed sign-ins", http.ClientIp());
+            }
+            db.AddAudit(name, "user.login-failed", ip: http.ClientIp());
+            await db.SaveChangesAsync();
+            return Problem(failed, 401);
+        }
+        if (result == PasswordVerificationResult.SuccessRehashNeeded) user.PasswordHash = Hasher.HashPassword(user, request.Password!);
+        user.FailedLogins = 0;
+        user.LockedUntil = null;
+        user.LastLoginAt = now;
+        db.AddAudit(user.Username, "user.login", ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        await SignIn(http, user);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ChangePassword(ChangePasswordRequest request, BeaconDb db, HttpContext http)
+    {
+        var id = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var user = await db.Users.SingleAsync(u => u.Id == id);
+        if (Hasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword ?? "") == PasswordVerificationResult.Failed)
+            return Problem("Your current password is not correct.");
+        if (CheckPassword(request.NewPassword) is { } error) return Problem(error);
+        user.PasswordHash = Hasher.HashPassword(user, request.NewPassword);
+        user.SecurityStamp = Guid.NewGuid();
+        db.AddAudit(user.Username, "user.password-changed", user.Username, ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        await SignIn(http, user);
+        return Results.NoContent();
+    }
+
+    private static Task SignIn(HttpContext http, User user) => http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity(
+    [
+        new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+        new Claim(ClaimTypes.Name, user.Username),
+        new Claim(ClaimTypes.Role, user.Role.ToString()),
+        new Claim("stamp", user.SecurityStamp.ToString()),
+    ], CookieAuthenticationDefaults.AuthenticationScheme)));
+
+    /// <summary>Runs on every request, so disabling a user or changing a role takes effect immediately.</summary>
+    public static async Task ValidateSession(CookieValidatePrincipalContext context)
+    {
+        var db = context.HttpContext.RequestServices.GetRequiredService<BeaconDb>();
+        _ = Guid.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var id);
+        _ = Guid.TryParse(context.Principal?.FindFirstValue("stamp"), out var stamp);
+        if (await db.Users.AnyAsync(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp)) return;
+        context.RejectPrincipal();
+        await context.HttpContext.SignOutAsync();
+    }
+
+    // ---- Dashboard and devices ----
+
+    private static async Task<IResult> Dashboard(BeaconDb db, ServerOptions options)
+    {
+        var cutoff = DateTimeOffset.UtcNow - options.OnlineWindow;
+        var active = db.Devices.AsNoTracking().Where(d => d.Status == DeviceStatus.Active);
+        var total = await active.CountAsync();
+        var online = await active.CountAsync(d => d.LastSeenAt > cutoff);
+        return Results.Ok(new
+        {
+            total,
+            online,
+            offline = total - online,
+            pending = await db.Devices.CountAsync(d => d.Status == DeviceStatus.Pending),
+            lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
+            operatingSystems = await active.GroupBy(d => d.OsName ?? "Unknown")
+                .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
+            agentVersions = await active.GroupBy(d => d.AgentVersion)
+                .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
+            activity = await db.Audit.AsNoTracking().Where(a => a.Action.StartsWith("device."))
+                .OrderByDescending(a => a.Id).Take(8).Select(a => new { a.Id, a.At, a.Action, a.Target, a.Actor }).ToListAsync(),
+        });
+    }
+
+    private static async Task<IResult> ListDevices(BeaconDb db, ServerOptions options, string? search, string? status, int page = 1)
+    {
+        const int size = 50;
+        var cutoff = DateTimeOffset.UtcNow - options.OnlineWindow;
+        var query = db.Devices.AsNoTracking();
+        query = status switch
+        {
+            "online" => query.Where(d => d.Status == DeviceStatus.Active && d.LastSeenAt > cutoff),
+            "offline" => query.Where(d => d.Status == DeviceStatus.Active && (d.LastSeenAt == null || d.LastSeenAt <= cutoff)),
+            "pending" => query.Where(d => d.Status == DeviceStatus.Pending),
+            "revoked" => query.Where(d => d.Status == DeviceStatus.Revoked),
+            "lowdisk" => query.Where(d => d.Status == DeviceStatus.Active && d.LowestDiskFreePercent < 10),
+            _ => query,
+        };
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Replace("\0", "").Trim();
+            var like = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            query = query.Where(d => EF.Functions.ILike(d.Hostname, like) || EF.Functions.ILike(d.LoggedOnUser!, like)
+                || EF.Functions.ILike(d.SerialNumber!, like) || EF.Functions.ILike(d.LastIp!, like)
+                || EF.Functions.ILike(d.OsName!, like) || d.Tags.Contains(term));
+        }
+        var total = await query.CountAsync();
+        var items = await query.OrderBy(d => d.Hostname).ThenBy(d => d.Id).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)
+            .Select(d => new
+            {
+                d.Id, d.Hostname, d.Status, online = d.LastSeenAt > cutoff, d.LastSeenAt, d.OsName, d.OsVersion,
+                d.LoggedOnUser, d.LastIp, d.Tags, d.AgentVersion, d.LowestDiskFreePercent,
+                duplicate = d.HardwareId != null && db.Devices.Any(o => o.Id != d.Id && o.HardwareId == d.HardwareId && o.Status != DeviceStatus.Revoked),
+            }).ToListAsync();
+        return Results.Ok(new { total, page, pageSize = size, items });
+    }
+
+    private static async Task<IResult> GetDevice(Guid id, BeaconDb db, ServerOptions options)
+    {
+        var d = await db.Devices.AsNoTracking().Include(x => x.Software.OrderBy(s => s.Name)).SingleOrDefaultAsync(x => x.Id == id);
+        if (d is null) return Results.NotFound();
+        var duplicates = d.HardwareId is null ? [] : await db.Devices.AsNoTracking()
+            .Where(o => o.Id != id && o.HardwareId == d.HardwareId && o.Status != DeviceStatus.Revoked)
+            .Select(o => new { o.Id, o.Hostname }).ToListAsync();
+        return Results.Ok(new
+        {
+            d.Id, d.Hostname, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
+            d.EnrolledWith, d.BootTime, d.LastIp, d.LoggedOnUser, d.OsName, d.OsVersion, d.OsBuild, d.Architecture, d.Domain,
+            d.Manufacturer, d.Model, d.SerialNumber, d.HardwareId, d.AgentVersion, d.Tags, d.InventoryAt, duplicates,
+            inventory = d.InventoryJson is null ? null : JsonSerializer.Deserialize<Inventory>(d.InventoryJson, JsonSerializerOptions.Web),
+            software = d.Software.Select(s => new { s.Name, s.Version, s.Publisher, s.InstallDate }),
+        });
+    }
+
+    private static async Task<IResult> ApproveDevice(Guid id, BeaconDb db, HttpContext http)
+    {
+        var device = await db.Devices.FindAsync(id);
+        if (device is null) return Results.NotFound();
+        if (device.Status != DeviceStatus.Pending) return Problem("Only pending devices can be approved.", 409);
+        device.Status = DeviceStatus.Active;
+        db.AddAudit(http.Actor(), "device.approved", device.Hostname, ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> SetTags(Guid id, TagsRequest request, BeaconDb db, HttpContext http)
+    {
+        var device = await db.Devices.FindAsync(id);
+        if (device is null) return Results.NotFound();
+        device.Tags = CleanTags(request.Tags);
+        db.AddAudit(http.Actor(), "device.tags-changed", device.Hostname, string.Join(", ", device.Tags), http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> RevokeDevice(Guid id, BeaconDb db, HttpContext http)
+    {
+        var device = await db.Devices.FindAsync(id);
+        if (device is null) return Results.NotFound();
+        device.Status = DeviceStatus.Revoked;
+        db.AddAudit(http.Actor(), "device.revoked", device.Hostname, ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> DeleteDevice(Guid id, BeaconDb db, HttpContext http)
+    {
+        var device = await db.Devices.FindAsync(id);
+        if (device is null) return Results.NotFound();
+        db.Devices.Remove(device);
+        db.AddAudit(http.Actor(), "device.deleted", device.Hostname, ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    // ---- Enrollment keys ----
+
+    private static async Task<IResult> ListKeys(BeaconDb db) => Results.Ok(await db.EnrollmentKeys.AsNoTracking()
+        .OrderByDescending(k => k.CreatedAt)
+        .Select(k => new { k.Id, k.Name, k.MaxUses, k.UseCount, k.RequireApproval, k.Tags, k.CreatedAt, k.CreatedBy, k.ExpiresAt, k.RevokedAt })
+        .ToListAsync());
+
+    private static async Task<IResult> CreateKey(CreateKeyRequest request, BeaconDb db, ServerOptions options, CertificateAuthority ca, HttpContext http)
+    {
+        var name = request.Name?.Replace("\0", "").Trim() ?? "";
+        if (name.Length is 0 or > 100) return Problem("Enter a name of up to 100 characters.");
+        if (request.MaxUses is < 1 or > 10_000) return Problem("The device limit must be between 1 and 10,000.");
+        if (request.ValidDays is < 1 or > 365) return Problem("The key must be valid for between 1 and 365 days.");
+        var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        var now = DateTimeOffset.UtcNow;
+        db.EnrollmentKeys.Add(new EnrollmentKey
+        {
+            Name = name, KeyHash = AgentApi.HashKey(secret), MaxUses = request.MaxUses, RequireApproval = request.RequireApproval,
+            Tags = CleanTags(request.Tags), CreatedAt = now, ExpiresAt = now.AddDays(request.ValidDays), CreatedBy = http.Actor(),
+        });
+        db.AddAudit(http.Actor(), "enrollment-key.created", name, $"{request.MaxUses} devices, {request.ValidDays} days", http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.Ok(new AgentConfig { ServerUrl = options.AgentUrl, ServerCaPem = ca.CaPem, EnrollmentKey = secret });
+    }
+
+    private static async Task<IResult> RevokeKey(Guid id, BeaconDb db, HttpContext http)
+    {
+        var key = await db.EnrollmentKeys.FindAsync(id);
+        if (key is null) return Results.NotFound();
+        key.RevokedAt ??= DateTimeOffset.UtcNow;
+        db.AddAudit(http.Actor(), "enrollment-key.revoked", key.Name, ip: http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    // ---- Users ----
+
+    private static async Task<IResult> CreateUser(CreateUserRequest request, BeaconDb db, HttpContext http)
+    {
+        if (CheckUsername(request.Username) is { } nameError) return Problem(nameError);
+        if (CheckPassword(request.Password) is { } passwordError) return Problem(passwordError);
+        if (!Enum.IsDefined(request.Role)) return Problem("Unknown role.");
+        var user = NewUser(request.Username, request.Password, request.Role);
+        if (await db.Users.AnyAsync(u => u.NormalizedUsername == user.NormalizedUsername)) return Problem("That username is already in use.", 409);
+        db.Users.Add(user);
+        db.AddAudit(http.Actor(), "user.created", user.Username, user.Role.ToString(), http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> UpdateUser(Guid id, UpdateUserRequest request, BeaconDb db, HttpContext http)
+    {
+        // Self-changes are blocked so that an administrator always remains.
+        if (id.ToString() == http.User.FindFirstValue(ClaimTypes.NameIdentifier))
+            return Problem("You cannot change your own access. Ask another administrator.", 409);
+        var user = await db.Users.FindAsync(id);
+        if (user is null) return Results.NotFound();
+        if (!Enum.IsDefined(request.Role)) return Problem("Unknown role.");
+        if (!string.IsNullOrEmpty(request.NewPassword))
+        {
+            if (CheckPassword(request.NewPassword) is { } error) return Problem(error);
+            user.PasswordHash = Hasher.HashPassword(user, request.NewPassword);
+            user.LockedUntil = null;
+            user.FailedLogins = 0;
+        }
+        user.Role = request.Role;
+        user.Disabled = request.Disabled;
+        user.SecurityStamp = Guid.NewGuid();
+        db.AddAudit(http.Actor(), "user.updated", user.Username,
+            $"{user.Role}{(user.Disabled ? ", disabled" : "")}{(string.IsNullOrEmpty(request.NewPassword) ? "" : ", password reset")}", http.ClientIp());
+        await db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+
+    // ---- Helpers ----
+
+    private static User NewUser(string username, string password, UserRole role)
+    {
+        var user = new User
+        {
+            Username = username.Trim(), NormalizedUsername = username.Trim().ToLowerInvariant(), Role = role, CreatedAt = DateTimeOffset.UtcNow,
+        };
+        user.PasswordHash = Hasher.HashPassword(user, password);
+        return user;
+    }
+
+    private static string? CheckUsername(string? name) =>
+        name?.Trim() is { Length: >= 2 and <= 64 } n && n.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '@')
+            ? null : "Usernames need 2 to 64 letters, digits, or . - _ @ characters.";
+
+    private static string? CheckPassword(string? password) =>
+        password is { Length: >= 12 and <= 256 } ? null : "Passwords need 12 to 256 characters.";
+
+    private static List<string> CleanTags(List<string>? tags) =>
+        [.. (tags ?? []).Select(t => t.Replace("\0", "").Trim()).Where(t => t.Length is > 0 and <= 50).Distinct(StringComparer.OrdinalIgnoreCase).Take(20)];
+
+    private static IResult Problem(string message, int status = 400) => Results.Json(new { error = message }, statusCode: status);
+
+    public static string Actor(this HttpContext http) => http.User.Identity?.Name ?? "unknown";
+
+    public static string? ClientIp(this HttpContext http)
+    {
+        var ip = http.Connection.RemoteIpAddress;
+        return (ip is { IsIPv4MappedToIPv6: true } ? ip.MapToIPv4() : ip)?.ToString();
+    }
+}

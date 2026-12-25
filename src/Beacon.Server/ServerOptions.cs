@@ -1,0 +1,38 @@
+namespace Beacon.Server;
+
+public sealed class ServerOptions
+{
+    public int ConsolePort { get; set; } = 8443;
+    public int AgentPort { get; set; } = 8444;
+    /// <summary>DNS name or IP address agents use to reach this server. Defaults to the machine name.</summary>
+    public string PublicHost { get; set; } = "";
+    /// <summary>Further names or addresses to include in the generated certificate.</summary>
+    public string[] ExtraHostNames { get; set; } = [];
+    public int CheckInSeconds { get; set; } = 60;
+    public string DataDirectory { get; set; } = "";
+    /// <summary>PostgreSQL connection string.</summary>
+    public string Database { get; set; } = "";
+    /// <summary>Optional PFX for the console port. Agents always use the built-in CA.</summary>
+    public string ConsoleCertificatePath { get; set; } = "";
+    public string ConsoleCertificatePassword { get; set; } = "";
+
+    public string EffectiveHost => PublicHost.Length > 0 ? PublicHost : Environment.MachineName.ToLowerInvariant();
+    public string AgentUrl =>
+        new UriBuilder("https", EffectiveHost, AgentPort).Uri.GetLeftPart(UriPartial.Authority);
+    public TimeSpan OnlineWindow => TimeSpan.FromSeconds(Math.Max(180, CheckInSeconds * 3));
+
+    public static string ResolveDataDirectory(string? configured) => Path.GetFullPath(
+        !string.IsNullOrEmpty(configured) ? configured
+        : OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Beacon", "Server")
+            : "/var/lib/beacon");
+
+    public void ApplyDefaults()
+    {
+        DataDirectory = ResolveDataDirectory(DataDirectory);
+        if (Database.Length == 0)
+            throw new InvalidOperationException("Set Beacon:Database (or the Beacon__Database environment variable) to a PostgreSQL connection string.");
+        if (CheckInSeconds is < 5 or > 3600)
+            throw new InvalidOperationException("Beacon:CheckInSeconds must be between 5 and 3600.");
+    }
+}

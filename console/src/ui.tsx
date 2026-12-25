@@ -1,0 +1,53 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ApiError, type AuditEntry } from "./api";
+
+export function PageHead({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) {
+  useEffect(() => { document.title = `${title} - Beacon`; }, [title]);
+  return <header className="page-head"><div><h1>{title}</h1>{note && <p className="muted">{note}</p>}</div><div className="actions">{children}</div></header>;
+}
+
+export const ErrorNote = ({ message }: { message?: string }) => message ? <p className="error" role="alert">{message}</p> : null;
+
+export function Status({ status, online }: { status: string; online?: boolean }) {
+  const [kind, text] = status === "Active" ? (online ? ["good", "Online"] : ["idle", "Offline"])
+    : status === "Pending" ? ["warning", "Pending"] : ["critical", status];
+  return <span className="status"><i className={`dot ${kind}`} aria-hidden="true" />{text}</span>;
+}
+
+export const Tags = ({ tags }: { tags: string[] }) => <>{tags.map(t => <span className="tag" key={t}>{t}</span>)}</>;
+
+/** A form that shows its own errors and blocks double submission. */
+export function Form({ submit, label, children, cancel }: { submit: (data: FormData) => Promise<unknown>; label: string; children: ReactNode; cancel?: () => void }) {
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    try { await submit(new FormData(e.currentTarget)); }
+    catch (x) { setError(x instanceof ApiError ? x.message : "Something went wrong. Try again."); }
+    finally { setBusy(false); }
+  }
+  return <form onSubmit={onSubmit}>{children}<ErrorNote message={error} />
+    <div className="form-actions">{cancel && <button type="button" onClick={cancel}>Cancel</button>}
+      <button className="primary" disabled={busy}>{busy ? "Working…" : label}</button></div></form>;
+}
+
+export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return <dialog ref={ref} onCancel={e => { e.preventDefault(); close(); }} aria-label={title}><h2>{title}</h2>{children}</dialog>;
+}
+
+export const Field = ({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) =>
+  <label className="field"><span>{label}</span>{children}{hint && <small className="muted">{hint}</small>}</label>;
+
+const actions: Record<string, string> = {
+  "device.enrolled": "Device enrolled", "device.enroll-rejected": "Enrollment rejected", "device.approved": "Device approved",
+  "device.revoked": "Device revoked", "device.deleted": "Device deleted", "device.tags-changed": "Tags changed",
+  "device.certificate-renewed": "Certificate renewed", "enrollment-key.created": "Enrollment key created",
+  "enrollment-key.revoked": "Enrollment key revoked", "user.login": "Signed in", "user.login-failed": "Sign-in failed",
+  "user.locked": "Account locked", "user.created": "User created", "user.updated": "User updated",
+  "user.password-changed": "Password changed", "setup.completed": "Setup completed",
+};
+export const actionName = (entry: Pick<AuditEntry, "action">) => actions[entry.action] ?? entry.action;

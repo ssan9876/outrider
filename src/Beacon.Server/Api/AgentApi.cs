@@ -1,0 +1,180 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Beacon.Contracts;
+using Beacon.Server.Data;
+using Beacon.Server.Security;
+using Microsoft.EntityFrameworkCore;
+
+namespace Beacon.Server.Api;
+
+public static class AgentApi
+{
+    public static string HashKey(string key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+
+    public static void Map(WebApplication app)
+    {
+        app.MapPost("/agent/enroll", Enroll).RequireRateLimiting("enroll");
+        app.MapPost("/agent/checkin", CheckIn);
+        app.MapPost("/agent/inventory", ReceiveInventory);
+        app.MapPost("/agent/renew", Renew);
+    }
+
+    private static async Task<IResult> Enroll(EnrollRequest request, BeaconDb db, CertificateAuthority ca, HttpContext http)
+    {
+        var ip = http.ClientIp();
+        var hostname = Clean(request.Hostname, 255);
+        if (string.IsNullOrWhiteSpace(hostname) || string.IsNullOrEmpty(request.EnrollmentKey) || string.IsNullOrEmpty(request.CsrPem))
+            return Results.BadRequest();
+
+        var now = DateTimeOffset.UtcNow;
+        var hash = HashKey(request.EnrollmentKey);
+        await using var tx = await db.Database.BeginTransactionAsync();
+        // One conditional update, so simultaneous enrollments cannot exceed the limit.
+        var claimed = await db.EnrollmentKeys
+            .Where(k => k.KeyHash == hash && k.RevokedAt == null && k.ExpiresAt > now && k.UseCount < k.MaxUses)
+            .ExecuteUpdateAsync(s => s.SetProperty(k => k.UseCount, k => k.UseCount + 1));
+        if (claimed == 0)
+        {
+            db.AddAudit("agent", "device.enroll-rejected", hostname, "Enrollment key is invalid, expired, revoked or used up", ip);
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var key = await db.EnrollmentKeys.AsNoTracking().SingleAsync(k => k.KeyHash == hash);
+        var id = Guid.CreateVersion7();
+        string pem, thumbprint;
+        try
+        {
+            using var cert = ca.IssueDeviceCertificate(request.CsrPem, id);
+            pem = cert.ExportCertificatePem();
+            thumbprint = Thumbprint(cert);
+        }
+        catch (CryptographicException) { return Results.BadRequest(); }
+
+        db.Devices.Add(new Device
+        {
+            Id = id,
+            Hostname = hostname,
+            HardwareId = Clean(request.HardwareId, 200),
+            OsName = Clean(request.OsName, 200),
+            AgentVersion = Clean(request.AgentVersion, 50) ?? "",
+            Status = key.RequireApproval ? DeviceStatus.Pending : DeviceStatus.Active,
+            CertThumbprint = thumbprint,
+            Tags = key.Tags,
+            EnrolledWith = key.Name,
+            EnrolledAt = now,
+            LastIp = ip,
+        });
+        db.AddAudit("agent", "device.enrolled", hostname,
+            $"Key \"{key.Name}\"{(key.RequireApproval ? ", waiting for approval" : "")}", ip);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return Results.Ok(new EnrollResponse(id, pem));
+    }
+
+    private static async Task<IResult> CheckIn(CheckInRequest request, BeaconDb db, ServerOptions options, HttpContext http)
+    {
+        var device = await Authenticate(http, db);
+        if (device is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        device.LastSeenAt = DateTimeOffset.UtcNow;
+        device.LastIp = http.ClientIp();
+        device.Hostname = Clean(request.Hostname, 255) ?? device.Hostname;
+        device.AgentVersion = Clean(request.AgentVersion, 50) ?? "";
+        device.BootTime = request.BootTime?.ToUniversalTime();
+        device.LoggedOnUser = Clean(request.LoggedOnUser, 255);
+        await db.SaveChangesAsync();
+        var active = device.Status == DeviceStatus.Active;
+        return Results.Ok(new CheckInResponse(active ? AgentStates.Active : AgentStates.Pending, options.CheckInSeconds,
+            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash)));
+    }
+
+    private static async Task<IResult> ReceiveInventory(InventoryReport report, BeaconDb db, HttpContext http)
+    {
+        var device = await Authenticate(http, db);
+        if (device is not { Status: DeviceStatus.Active }) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var i = report.Inventory;
+        device.OsName = Clean(i.OsName, 200);
+        device.OsVersion = Clean(i.OsVersion, 100);
+        device.OsBuild = Clean(i.OsBuild, 100);
+        device.Architecture = Clean(i.Architecture, 50);
+        device.Domain = Clean(i.Domain, 255);
+        device.Manufacturer = Clean(i.Manufacturer, 200);
+        device.Model = Clean(i.Model, 200);
+        device.SerialNumber = Clean(i.SerialNumber, 200);
+        var disks = i.Disks.Where(d => d.SizeBytes > 0).Take(100)
+            .Select(d => new DiskInfo(Clean(d.Name, 100) ?? "", Clean(d.Label, 100), Clean(d.FileSystem, 50), d.SizeBytes, d.FreeBytes)).ToList();
+        device.LowestDiskFreePercent = disks.Count == 0 ? null : disks.Min(d => 100.0 * d.FreeBytes / d.SizeBytes);
+        device.InventoryJson = JsonSerializer.Serialize(new Inventory
+        {
+            BiosVersion = Clean(i.BiosVersion, 200),
+            Cpu = Clean(i.Cpu, 200),
+            CpuCores = i.CpuCores,
+            MemoryBytes = i.MemoryBytes,
+            Disks = disks,
+            Networks = [.. i.Networks.Take(100).Select(n => new NetworkInfo(Clean(n.Name, 200) ?? "", Clean(n.MacAddress, 50),
+                [.. n.Addresses.Take(50).Select(a => Clean(a, 100) ?? "")]))],
+            Patches = [.. i.Patches.Take(5000).Select(p => new PatchInfo(Clean(p.Id, 50) ?? "", Clean(p.Description, 200), Clean(p.InstalledOn, 50)))],
+        }, JsonSerializerOptions.Web);
+        device.InventoryHash = Clean(report.Hash, 128);
+        device.InventoryAt = DateTimeOffset.UtcNow;
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await db.Software.Where(s => s.DeviceId == device.Id).ExecuteDeleteAsync();
+        db.Software.AddRange(i.Software.Where(s => !string.IsNullOrWhiteSpace(s.Name)).Take(5000).Select(s => new DeviceSoftware
+        {
+            DeviceId = device.Id,
+            Name = Clean(s.Name, 500)!,
+            Version = Clean(s.Version, 200),
+            Publisher = Clean(s.Publisher, 300),
+            InstallDate = Clean(s.InstallDate, 50),
+        }));
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> Renew(RenewRequest request, BeaconDb db, CertificateAuthority ca, HttpContext http)
+    {
+        var device = await Authenticate(http, db);
+        if (device is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        try
+        {
+            using var cert = ca.IssueDeviceCertificate(request.CsrPem, device.Id);
+            device.NextCertThumbprint = Thumbprint(cert);
+            db.AddAudit("agent", "device.certificate-renewed", device.Hostname, ip: http.ClientIp());
+            await db.SaveChangesAsync();
+            return Results.Ok(new RenewResponse(cert.ExportCertificatePem()));
+        }
+        catch (CryptographicException) { return Results.BadRequest(); }
+    }
+
+    /// <summary>
+    /// The TLS layer has already checked that our CA issued the certificate. This maps it to a device and
+    /// enforces revocation on every request.
+    /// </summary>
+    private static async Task<Device?> Authenticate(HttpContext http, BeaconDb db)
+    {
+        if (http.Connection.ClientCertificate is not { } cert) return null;
+        var thumbprint = Thumbprint(cert);
+        var device = await db.Devices.SingleOrDefaultAsync(d => d.CertThumbprint == thumbprint || d.NextCertThumbprint == thumbprint);
+        if (device is null || device.Status == DeviceStatus.Revoked) return null;
+        if (device.NextCertThumbprint == thumbprint)
+        {
+            device.CertThumbprint = thumbprint;
+            device.NextCertThumbprint = null;
+        }
+        return device;
+    }
+
+    private static string Thumbprint(System.Security.Cryptography.X509Certificates.X509Certificate2 cert) =>
+        cert.GetCertHashString(HashAlgorithmName.SHA256);
+
+    /// <summary>Device-supplied text is untrusted: PostgreSQL rejects NUL characters, and lengths need a limit.</summary>
+    private static string? Clean(string? value, int max)
+    {
+        value = value?.Replace("\0", "").Trim();
+        return string.IsNullOrEmpty(value) ? null : value.Length > max ? value[..max] : value;
+    }
+}
