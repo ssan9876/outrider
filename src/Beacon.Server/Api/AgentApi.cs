@@ -64,6 +64,7 @@ public static class AgentApi
             CertThumbprint = thumbprint,
             Tags = key.Tags,
             EnrolledWith = key.Name,
+            ApproveFromDirectory = key.ApproveFromDirectory,
             EnrolledAt = now,
             LastIp = ip,
         });
@@ -84,6 +85,7 @@ public static class AgentApi
         device.AgentVersion = Clean(request.AgentVersion, 50) ?? "";
         device.BootTime = request.BootTime?.ToUniversalTime();
         device.LoggedOnUser = Clean(request.LoggedOnUser, 255);
+        device.Domain = Clean(request.Domain, 255) ?? device.Domain;
         await db.SaveChangesAsync();
         var active = device.Status == DeviceStatus.Active;
         return Results.Ok(new CheckInResponse(active ? AgentStates.Active : AgentStates.Pending, options.CheckInSeconds,

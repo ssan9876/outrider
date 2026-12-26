@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { ago, api, download, save, useApi, when, type AuditEntry, type EnrollmentKey, type Me, type PackageOptions, type Role, type UserRow } from "./api";
+import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type Me, type PackageOptions, type Role, type UserRow } from "./api";
 import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
 
 export function Enrollment() {
   const { data, error, reload } = useApi<EnrollmentKey[]>("/enrollment-keys");
   const { data: options, error: optionsError } = useApi<PackageOptions>("/packages/options");
+  const { data: directory } = useApi<DirectoryStatus>("/directory");
+  const [approval, setApproval] = useState(true);
   const [creating, setCreating] = useState<"package" | "key">();
-  const close = () => setCreating(undefined);
+  const close = () => { setCreating(undefined); setApproval(true); };
   const [config, setConfig] = useState<object>();
   const [revoking, setRevoking] = useState<EnrollmentKey>();
   const state = (k: EnrollmentKey) => k.revokedAt ? "Revoked" : Date.parse(k.expiresAt) < Date.now() ? "Expired" : k.useCount >= k.maxUses ? "Used up" : "Active";
@@ -19,14 +21,14 @@ export function Enrollment() {
     {options && !architectures.length && <p className="notice">This server has no agent installers, so it cannot create packages. Reinstall the server from a complete build.</p>}
     {data && (data.length === 0 ? <section className="panel empty"><p>Nothing here yet. Create an install package to add your first devices.</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>State</th><th>Devices</th><th>Approval</th><th>Tags</th><th>Expires</th><th>Created by</th><th /></tr></thead>
-        <tbody>{data.map(k => <tr key={k.id}><td>{k.name}</td><td>{state(k)}</td><td>{k.useCount} of {k.maxUses}</td><td>{k.requireApproval ? "Required" : "Automatic"}</td>
+        <tbody>{data.map(k => <tr key={k.id}><td>{k.name}</td><td>{state(k)}</td><td>{k.useCount} of {k.maxUses}</td><td>{k.approveFromDirectory ? "By domain match" : k.requireApproval ? "Required" : "Automatic"}</td>
           <td><Tags tags={k.tags} /></td><td>{when(k.expiresAt)}</td><td>{k.createdBy}</td>
           <td>{state(k) === "Active" && <button className="quiet" onClick={() => setRevoking(k)}>Revoke</button>}</td></tr>)}</tbody></table></div>)}
     {creating && <Dialog title={creating === "package" ? "Create install package" : "Create enrollment key"} close={close}>
       <Form label={creating === "package" ? "Create and download" : "Create key"} cancel={close} submit={async f => {
       const key = {
         name: f.get("name"), maxUses: Number(f.get("maxUses")), validDays: Number(f.get("validDays")),
-        requireApproval: f.get("requireApproval") === "on", tags: String(f.get("tags")).split(","),
+        requireApproval: f.get("requireApproval") === "on", approveFromDirectory: f.get("approveFromDirectory") === "on", tags: String(f.get("tags")).split(","),
       };
       if (creating === "package") await download("/packages", { ...key, architectures: f.getAll("architecture") }, "beacon-agent-package.zip").finally(reload);
       else { setConfig(await api<object>("/enrollment-keys", "POST", key)); reload(); }
@@ -37,7 +39,9 @@ export function Enrollment() {
       <div className="pair"><Field label="Device limit"><input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></Field>
         <Field label="Valid for (days)"><input name="validDays" type="number" min={1} max={365} defaultValue={7} required /></Field></div>
       <Field label="Tags for new devices" hint="Separate tags with commas"><input name="tags" /></Field>
-      <label className="check"><input type="checkbox" name="requireApproval" defaultChecked />Require approval for each device</label>
+      <label className="check"><input type="checkbox" name="requireApproval" checked={approval} onChange={e => setApproval(e.target.checked)} />Require approval for each device</label>
+      {approval && directory?.connected && <><label className="check"><input type="checkbox" name="approveFromDirectory" />Approve automatically if the PC is in {directory.domain}</label>
+        <p className="muted">The PC's name has to match an enabled computer account that no other device uses. Names can be faked, so keep the device limit and lifetime low.</p></>}
       {creating === "package" && <fieldset><legend>Processor types</legend>{architectures.map(a => <label className="check" key={a}>
         <input type="checkbox" name="architecture" value={a} defaultChecked={a === "x64" || architectures.length === 1} />{a === "x64" ? "Intel and AMD (x64)" : "Arm (arm64)"}</label>)}
         <small className="muted">Agent version {options?.agentVersion}</small></fieldset>}
@@ -59,10 +63,10 @@ export function Users({ me }: { me: Me }) {
   const [editing, setEditing] = useState<UserRow | "new">();
   const close = () => setEditing(undefined);
   return <>
-    <PageHead title="Users"><button className="primary" onClick={() => setEditing("new")}>Add user</button></PageHead>
+    <PageHead title="Users" note="Domain accounts appear here after their first sign-in. Their role comes from their domain group."><button className="primary" onClick={() => setEditing("new")}>Add user</button></PageHead>
     <ErrorNote message={error} />
-    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>State</th><th>Last sign-in</th><th /></tr></thead>
-      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.role}</td><td>{u.disabled ? "Disabled" : "Enabled"}</td><td>{ago(u.lastLoginAt)}</td>
+    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Type</th><th>Role</th><th>State</th><th>Last sign-in</th><th /></tr></thead>
+      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.directory ? "Domain" : "Local"}</td><td>{u.role}</td><td>{u.disabled ? (u.directory ? "Blocked" : "Disabled") : "Enabled"}</td><td>{ago(u.lastLoginAt)}</td>
         <td>{u.username !== me.username && <button className="quiet" onClick={() => setEditing(u)}>Edit</button>}</td></tr>)}</tbody></table></div>}
     {editing === "new" && <Dialog title="Add user" close={close}><Form label="Add user" cancel={close} submit={async f => {
       await api("/users", "POST", { username: f.get("username"), password: f.get("password"), role: f.get("role") }); close(); reload();
@@ -70,9 +74,9 @@ export function Users({ me }: { me: Me }) {
       <Field label="Password" hint="At least 12 characters"><input name="password" type="password" minLength={12} required autoComplete="new-password" /></Field><RoleSelect /></Form></Dialog>}
     {editing && editing !== "new" && <Dialog title={`Edit ${editing.username}`} close={close}><Form label="Save changes" cancel={close} submit={async f => {
       await api(`/users/${editing.id}`, "PUT", { role: f.get("role"), disabled: f.get("disabled") === "on", newPassword: f.get("password") || null }); close(); reload();
-    }}><RoleSelect value={editing.role} />
-      <Field label="New password" hint="Leave empty to keep the current one"><input name="password" type="password" minLength={12} autoComplete="new-password" /></Field>
-      <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />Disable this account</label></Form></Dialog>}
+    }}>{editing.directory ? <><p>This account's role and password come from the domain. You can block it from using Beacon.</p><input type="hidden" name="role" value={editing.role} /></> : <><RoleSelect value={editing.role} />
+      <Field label="New password" hint="Leave empty to keep the current one"><input name="password" type="password" minLength={12} autoComplete="new-password" /></Field></>}
+      <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />{editing.directory ? "Block this account in Beacon" : "Disable this account"}</label></Form></Dialog>}
   </>;
 }
 

@@ -7,6 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="../Beacon.Contracts/Beacon.Contracts.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
+    <!-- Managed code, so LDAPS works the same on Windows and Linux without system libraries. -->
+    <PackageReference Include="Novell.Directory.Ldap.NETStandard" Version="4.1.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />

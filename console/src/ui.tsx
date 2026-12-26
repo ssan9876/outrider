@@ -49,5 +49,6 @@ const actions: Record<string, string> = {
   "enrollment-key.revoked": "Enrollment key revoked", "user.login": "Signed in", "user.login-failed": "Sign-in failed",
   "user.locked": "Account locked", "user.created": "User created", "user.updated": "User updated",
   "user.password-changed": "Password changed", "setup.completed": "Setup completed",
+  "user.access-removed": "Access removed", "directory.connected": "Domain settings saved", "directory.disconnected": "Domain disconnected",
 };
 export const actionName = (entry: Pick<AuditEntry, "action">) => actions[entry.action] ?? entry.action;

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Beacon.Contracts;
+using Beacon.Server.ActiveDirectory;
 using Beacon.Server.Data;
 using Beacon.Server.Security;
 using Microsoft.AspNetCore.Authentication;
@@ -16,7 +17,7 @@ public sealed record LoginRequest(string Username, string Password);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record CreateUserRequest(string Username, string Password, UserRole Role);
 public sealed record UpdateUserRequest(UserRole Role, bool Disabled, string? NewPassword);
-public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags);
+public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags, bool ApproveFromDirectory = false);
 public sealed record TagsRequest(List<string> Tags);
 public sealed record ApproveRequest(List<Guid> Ids);
 public sealed record MergeRequest(Guid IntoId);
@@ -38,7 +39,7 @@ public static class AdminApi
         open.MapPost("/auth/login", Login).RequireRateLimiting("login");
 
         var api = app.MapGroup("/api").RequireAuthorization();
-        api.MapGet("/auth/me", (ClaimsPrincipal u) => new { username = u.Identity!.Name, role = u.FindFirstValue(ClaimTypes.Role) });
+        api.MapGet("/auth/me", (ClaimsPrincipal u) => new { username = u.Identity!.Name, role = u.FindFirstValue(ClaimTypes.Role), directory = u.HasClaim("directory", "true") });
         api.MapPost("/auth/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
         api.MapPost("/auth/password", ChangePassword).RequireRateLimiting("login");
         api.MapGet("/dashboard", Dashboard);
@@ -53,11 +54,12 @@ public static class AdminApi
 
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
         PackageApi.Map(admin);
+        DirectoryApi.Map(api, admin);
         admin.MapGet("/enrollment-keys", ListKeys);
         admin.MapPost("/enrollment-keys", CreateKey);
         admin.MapPost("/enrollment-keys/{id:guid}/revoke", RevokeKey);
         admin.MapGet("/users", async (BeaconDb db) => await db.Users.OrderBy(u => u.NormalizedUsername)
-            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt }).ToListAsync());
+            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt, directory = u.DirectoryId != null }).ToListAsync());
         admin.MapPost("/users", CreateUser);
         admin.MapPut("/users/{id:guid}", UpdateUser);
         admin.MapGet("/audit", async (BeaconDb db, long? before) => await db.Audit.AsNoTracking()
@@ -85,19 +87,35 @@ public static class AdminApi
         return Results.NoContent();
     }
 
-    private static async Task<IResult> Login(LoginRequest request, BeaconDb db, HttpContext http)
+    private static async Task<IResult> Login(LoginRequest request, BeaconDb db, DirectoryService directory, HttpContext http)
     {
         const string failed = "The username or password is incorrect, or the account is locked.";
         var name = (request.Username ?? "").Replace("\0", "").Trim();
-        if (name.Length > 64) name = name[..64];
+        if (name.Length > 256) name = name[..256];
         var normalized = name.ToLowerInvariant();
-        var user = await db.Users.SingleOrDefaultAsync(u => u.NormalizedUsername == normalized);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.NormalizedUsername == normalized && u.DirectoryId == null);
         // Always do the hash work, so response time does not reveal which accounts exist.
         var result = Hasher.VerifyHashedPassword(user ?? Nobody, user?.PasswordHash ?? DummyHash, request.Password ?? "");
         var now = DateTimeOffset.UtcNow;
-        if (user is null || user.Disabled || user.LockedUntil > now || result == PasswordVerificationResult.Failed)
+        if (user is null)
         {
-            if (user is { Disabled: false } && !(user.LockedUntil > now) && ++user.FailedLogins >= MaxFailedLogins)
+            // Local accounts win, so an outage or a mistake in the domain cannot take them over.
+            var domain = await directory.SignInAsync(db, name, request.Password ?? "", http.RequestAborted);
+            if (domain.User is null)
+            {
+                db.AddAudit(name, "user.login-failed", detail: domain.Reason, ip: http.ClientIp());
+                await db.SaveChangesAsync();
+                return Problem(domain.Message ?? failed, 401);
+            }
+            domain.User.LastLoginAt = now;
+            db.AddAudit(domain.User.Username, "user.login", detail: "Active Directory", ip: http.ClientIp());
+            await db.SaveChangesAsync();
+            await SignIn(http, domain.User);
+            return Results.NoContent();
+        }
+        if (user.Disabled || user.LockedUntil > now || result == PasswordVerificationResult.Failed)
+        {
+            if (!user.Disabled && !(user.LockedUntil > now) && ++user.FailedLogins >= MaxFailedLogins)
             {
                 user.LockedUntil = now.AddMinutes(15);
                 user.FailedLogins = 0;
@@ -121,6 +139,7 @@ public static class AdminApi
     {
         var id = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var user = await db.Users.SingleAsync(u => u.Id == id);
+        if (user.DirectoryId is not null) return Problem("Your password belongs to the domain. Change it in Windows.", 409);
         if (Hasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword ?? "") == PasswordVerificationResult.Failed)
             return Problem("Your current password is not correct.");
         if (CheckPassword(request.NewPassword) is { } error) return Problem(error);
@@ -138,6 +157,7 @@ public static class AdminApi
         new Claim(ClaimTypes.Name, user.Username),
         new Claim(ClaimTypes.Role, user.Role.ToString()),
         new Claim("stamp", user.SecurityStamp.ToString()),
+        new Claim("directory", user.DirectoryId is null ? "false" : "true"),
     ], CookieAuthenticationDefaults.AuthenticationScheme)));
 
     /// <summary>Runs on every request, so disabling a user or changing a role takes effect immediately.</summary>
@@ -146,7 +166,9 @@ public static class AdminApi
         var db = context.HttpContext.RequestServices.GetRequiredService<BeaconDb>();
         _ = Guid.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var id);
         _ = Guid.TryParse(context.Principal?.FindFirstValue("stamp"), out var stamp);
-        if (await db.Users.AnyAsync(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp)) return;
+        var confirmed = DateTimeOffset.UtcNow - DirectoryService.MaxUnconfirmed;
+        if (await db.Users.AnyAsync(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp
+            && (u.DirectoryId == null || u.DirectoryCheckedAt > confirmed))) return;
         context.RejectPrincipal();
         await context.HttpContext.SignOutAsync();
     }
@@ -165,6 +187,7 @@ public static class AdminApi
             online,
             offline = total - online,
             pending = await db.Devices.CountAsync(d => d.Status == DeviceStatus.Pending),
+            missingAgents = await DirectoryApi.MissingCount(db),
             lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
             operatingSystems = await active.GroupBy(d => d.OsName ?? "Unknown")
                 .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
@@ -189,10 +212,9 @@ public static class AdminApi
             "lowdisk" => query.Where(d => d.Status == DeviceStatus.Active && d.LowestDiskFreePercent < 10),
             _ => query,
         };
-        if (!string.IsNullOrWhiteSpace(search))
+        if (Like(search) is { } like)
         {
-            var term = search.Replace("\0", "").Trim();
-            var like = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            var term = search!.Replace("\0", "").Trim();
             query = query.Where(d => EF.Functions.ILike(d.Hostname, like) || EF.Functions.ILike(d.LoggedOnUser!, like)
                 || EF.Functions.ILike(d.SerialNumber!, like) || EF.Functions.ILike(d.LastIp!, like)
                 || EF.Functions.ILike(d.OsName!, like) || d.Tags.Contains(term));
@@ -215,9 +237,11 @@ public static class AdminApi
         var duplicates = d.HardwareId is null ? [] : await db.Devices.AsNoTracking()
             .Where(o => o.Id != id && o.HardwareId == d.HardwareId && o.Status != DeviceStatus.Revoked)
             .OrderBy(o => o.EnrolledAt).Select(o => new { o.Id, o.Hostname, o.EnrolledAt, o.LastSeenAt }).ToListAsync();
+        var directory = await db.DirectoryComputers.AsNoTracking().Where(c => c.Name.ToLower() == d.Hostname.ToLower() && c.Domain == (d.Domain ?? "").ToLower())
+            .Select(c => new { c.Name, c.Container, c.Enabled, c.LastLogonAt, c.Groups }).FirstOrDefaultAsync();
         return Results.Ok(new
         {
-            d.Id, d.Hostname, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
+            directory, d.Id, d.Hostname, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
             d.EnrolledWith, d.BootTime, d.LastIp, d.LoggedOnUser, d.OsName, d.OsVersion, d.OsBuild, d.Architecture, d.Domain,
             d.Manufacturer, d.Model, d.SerialNumber, d.HardwareId, d.AgentVersion, d.Tags, d.InventoryAt, duplicates,
             inventory = d.InventoryJson is null ? null : JsonSerializer.Deserialize<Inventory>(d.InventoryJson, JsonSerializerOptions.Web),
@@ -279,6 +303,7 @@ public static class AdminApi
         older.BootTime = newer.BootTime;
         older.LoggedOnUser = newer.LoggedOnUser;
         older.Tags = CleanTags([.. older.Tags, .. newer.Tags]);
+        older.Domain = newer.Domain;
         older.InventoryHash = null; // The next check-in sends the re-imaged PC's inventory.
         db.AddAudit(http.Actor(), "device.merged", older.Hostname, $"Re-imaged PC, previously {oldName}", http.ClientIp());
         await db.SaveChangesAsync();
@@ -320,7 +345,7 @@ public static class AdminApi
 
     private static async Task<IResult> ListKeys(BeaconDb db) => Results.Ok(await db.EnrollmentKeys.AsNoTracking()
         .OrderByDescending(k => k.CreatedAt)
-        .Select(k => new { k.Id, k.Name, k.MaxUses, k.UseCount, k.RequireApproval, k.Tags, k.CreatedAt, k.CreatedBy, k.ExpiresAt, k.RevokedAt })
+        .Select(k => new { k.Id, k.Name, k.MaxUses, k.UseCount, k.RequireApproval, k.ApproveFromDirectory, k.Tags, k.CreatedAt, k.CreatedBy, k.ExpiresAt, k.RevokedAt })
         .ToListAsync());
 
     private static async Task<IResult> CreateKey(CreateKeyRequest request, BeaconDb db, ServerOptions options, CertificateAuthority ca, HttpContext http)
@@ -336,11 +361,13 @@ public static class AdminApi
         if (name.Length is 0 or > 100) return (Problem("Enter a name of up to 100 characters."), null);
         if (request.MaxUses is < 1 or > 10_000) return (Problem("The device limit must be between 1 and 10,000."), null);
         if (request.ValidDays is < 1 or > 365) return (Problem("The key must be valid for between 1 and 365 days."), null);
+        if (request.ApproveFromDirectory && !(request.RequireApproval && await db.Directory.AnyAsync()))
+            return (Problem("Approval through Active Directory needs a connected domain and required approval."), null);
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var now = DateTimeOffset.UtcNow;
         db.EnrollmentKeys.Add(new EnrollmentKey
         {
-            Name = name, KeyHash = AgentApi.HashKey(secret), MaxUses = request.MaxUses, RequireApproval = request.RequireApproval,
+            Name = name, KeyHash = AgentApi.HashKey(secret), MaxUses = request.MaxUses, RequireApproval = request.RequireApproval, ApproveFromDirectory = request.ApproveFromDirectory,
             Tags = CleanTags(request.Tags), CreatedAt = now, ExpiresAt = now.AddDays(request.ValidDays), CreatedBy = http.Actor(),
         });
         db.AddAudit(http.Actor(), "enrollment-key.created", name, $"{request.MaxUses} devices, {request.ValidDays} days{(purpose is null ? "" : ", " + purpose)}", http.ClientIp());
@@ -381,6 +408,10 @@ public static class AdminApi
         var user = await db.Users.FindAsync(id);
         if (user is null) return Results.NotFound();
         if (!Enum.IsDefined(request.Role)) return Problem("Unknown role.");
+        if (user.DirectoryId is not null && (request.Role != user.Role || !string.IsNullOrEmpty(request.NewPassword)))
+            return Problem("This person's role and password come from the domain.", 409);
+        if ((request.Disabled || request.Role != UserRole.Administrator) && user.DirectoryId is null && !await HasOtherLocalAdmin(db, id))
+            return Problem("This is the last local administrator, which you need if the domain is unavailable.", 409);
         if (!string.IsNullOrEmpty(request.NewPassword))
         {
             if (CheckPassword(request.NewPassword) is { } error) return Problem(error);
@@ -398,6 +429,14 @@ public static class AdminApi
     }
 
     // ---- Helpers ----
+
+    /// <summary>One local administrator must always remain, for when the domain cannot be reached.</summary>
+    public static Task<bool> HasOtherLocalAdmin(BeaconDb db, Guid? except) =>
+        db.Users.AnyAsync(u => u.Id != except && u.DirectoryId == null && !u.Disabled && u.Role == UserRole.Administrator);
+
+    /// <summary>A "contains" pattern for typed text, or null when nothing was typed.</summary>
+    public static string? Like(string? search) => search?.Replace("\0", "").Trim() is { Length: > 0 } term
+        ? "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%" : null;
 
     private static User NewUser(string username, string password, UserRole role)
     {

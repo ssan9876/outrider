@@ -68,6 +68,9 @@ namespace Beacon.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("ApproveFromDirectory")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Architecture")
                         .HasColumnType("text");
 
@@ -194,11 +197,138 @@ namespace Beacon.Server.Data.Migrations
                     b.ToTable("Software");
                 });
 
+            modelBuilder.Entity("Beacon.Server.Data.DirectoryComputer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Container")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DnsName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Domain")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("DomainController")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.PrimitiveCollection<List<string>>("Groups")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<DateTimeOffset?>("LastLogonAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OsName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OsVersion")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DirectoryComputers");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.DirectorySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Account")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("AdminGroup")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AdminGroupSid")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CertificateExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CertificateName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CertificateThumbprint")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Domain")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("LastSyncAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("NetbiosName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OperatorGroup")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OperatorGroupSid")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProtectedPassword")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Server")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("SyncMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TrustedCaPem")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ViewerGroup")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ViewerGroupSid")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DirectorySettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DirectorySettings_OneRow", "\"Id\" = 1");
+                        });
+                });
+
             modelBuilder.Entity("Beacon.Server.Data.EnrollmentKey", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("ApproveFromDirectory")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -251,6 +381,12 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("DirectoryCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DirectoryId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("Disabled")
                         .HasColumnType("boolean");
 
@@ -283,6 +419,9 @@ namespace Beacon.Server.Data.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DirectoryId")
+                        .IsUnique();
 
                     b.HasIndex("NormalizedUsername")
                         .IsUnique();

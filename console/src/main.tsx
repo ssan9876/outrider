@@ -5,6 +5,7 @@ import { api, ApiError, type Me } from "./api";
 import { ChangePassword, Login, Setup } from "./Auth";
 import { Dashboard } from "./Dashboard";
 import { DeviceDetailPage, Devices } from "./Devices";
+import { DirectoryPage } from "./Directory";
 import { Audit, Enrollment, Users } from "./Admin";
 import { ErrorNote, PageHead } from "./ui";
 import "./styles.css";
@@ -46,8 +47,10 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
       <div className="brand"><img src="/icon.svg" alt="" width="26" height="26" />Beacon</div>
       <NavLink to="/" end>Dashboard</NavLink>
       <NavLink to="/devices">Devices</NavLink>
+      <NavLink to="/directory">Active Directory</NavLink>
       {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink></>}
-      <div className="account"><NavLink to="/password"><strong>{me.username}</strong><small>{me.role}</small></NavLink>
+      <div className="account">{me.directory ? <div className="who"><strong>{me.username}</strong><small>{me.role}</small></div>
+        : <NavLink to="/password"><strong>{me.username}</strong><small>{me.role}</small></NavLink>}
         <button className="quiet" onClick={signOut}>Sign out</button></div>
     </nav>
     <main>
@@ -55,7 +58,8 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
         <Route path="/" element={<Dashboard admin={admin} />} />
         <Route path="/devices" element={<Devices role={me.role} />} />
         <Route path="/devices/:id" element={<DeviceDetailPage role={me.role} />} />
-        <Route path="/password" element={<ChangePassword />} />
+        <Route path="/directory" element={<DirectoryPage admin={admin} />} />
+        {!me.directory && <Route path="/password" element={<ChangePassword />} />}
         {admin && <><Route path="/enrollment" element={<Enrollment />} />
           <Route path="/users" element={<Users me={me} />} /><Route path="/audit" element={<Audit />} /></>}
         <Route path="*" element={<PageHead title="Page not found" note="Choose a page from the menu." />} />

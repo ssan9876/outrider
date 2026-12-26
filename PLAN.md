@@ -1,6 +1,7 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-25: phases 1 and 2 are built. Tested with the server on Ubuntu 24.04 (0.2.0) and Windows Server 2025 (0.1.0), the x64
+Status 2026-12-25: phases 1 to 3 are built. Phase 3 is tested against a throwaway Samba AD domain, not yet against a Windows domain.
+Phases 1 and 2 were tested with the server on Ubuntu 24.04 (0.2.0) and Windows Server 2025 (0.1.0), the x64
 agent on Windows Server 2025 (install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC), and 1,000 simulated devices.
 **Not tested yet:** the agent on Windows 11 and the Arm64 agent.
 
@@ -97,7 +98,7 @@ history is kept. Suspected duplicates are flagged, not merged silently.
 Optional, using a low-privilege account over LDAPS. Works from either server OS.
 
 - Console sign-in, with AD groups mapped to roles
-- Computer, OU and group sync for targeting
+- Computer, OU and group sync, for the coverage report now and for targeting from phase 4
 - Coverage report: AD computers with no agent, plus stale or disabled computers
 - Automatic enrollment approval, where an AD match is **combined with a valid key**. A computer name alone
   is easy to fake, so it is never enough

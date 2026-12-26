@@ -26,7 +26,9 @@ public static class AgentStates
 }
 
 public sealed record CheckInRequest(
-    string Hostname, string AgentVersion, DateTimeOffset? BootTime, string? LoggedOnUser, string? InventoryHash);
+    string Hostname, string AgentVersion, DateTimeOffset? BootTime, string? LoggedOnUser, string? InventoryHash,
+    // Sent here as well as in the inventory, because a device waiting for approval may not send inventory yet.
+    string? Domain = null);
 
 public sealed record CheckInResponse(string State, int IntervalSeconds, bool SendInventory);
 

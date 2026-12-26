@@ -9,6 +9,8 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<EnrollmentKey> EnrollmentKeys => Set<EnrollmentKey>();
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<DeviceSoftware> Software => Set<DeviceSoftware>();
+    public DbSet<DirectorySettings> Directory => Set<DirectorySettings>();
+    public DbSet<DirectoryComputer> DirectoryComputers => Set<DirectoryComputer>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -16,6 +18,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
         b.Entity<User>(e =>
         {
             e.HasIndex(x => x.NormalizedUsername).IsUnique();
+            e.HasIndex(x => x.DirectoryId).IsUnique();
             e.Property(x => x.Role).HasConversion<string>();
         });
         b.Entity<EnrollmentKey>().HasIndex(x => x.KeyHash).IsUnique();
@@ -31,6 +34,12 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasMany(x => x.Software).WithOne().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<DeviceSoftware>().HasIndex(x => x.Name);
+        b.Entity<DirectorySettings>(e =>
+        {
+            e.ToTable("DirectorySettings", t => t.HasCheckConstraint("CK_DirectorySettings_OneRow", "\"Id\" = 1"));
+            e.Property(x => x.Id).ValueGeneratedNever();
+        });
+        b.Entity<DirectoryComputer>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<AuditEntry>().HasIndex(x => x.At);
     }
 

@@ -1,8 +1,8 @@
 # Beacon (working name)
 
 Tanium-style device management for a LAN: one server, a browser console, and an agent on each Windows PC.
-See [PLAN.md](PLAN.md) for the design and phases. Phases 1 and 2 are built: enrollment, check-in, inventory, dashboard,
-users and roles, the audit log, install packages for imaging tools, and record merging for re-imaged PCs.
+See [PLAN.md](PLAN.md) for the design and phases. Phases 1 to 3 are built: enrollment, check-in, inventory, dashboard,
+users and roles, the audit log, install packages for imaging tools, record merging for re-imaged PCs, and Active Directory.
 
 | Folder | Contents |
 |---|---|
@@ -50,9 +50,27 @@ On a PC, `"C:\Program Files\Beacon\Agent\beacon-agent.exe" status` shows its sta
 image, 3 not configured). Other commands: `inventory`, `configure <file> [--image]`, `unseal`, `reset`. Messages go to the
 Windows Application event log. Uninstalling removes the device's key and settings.
 
+## Active Directory (optional)
+Beacon only reads from the domain, over secure LDAP (port 636). In the domain, create:
+- An ordinary user for Beacon, such as `svc-beacon`, with no administrator rights
+- Up to three security groups, such as `Beacon-Admins`, `Beacon-Operators` and `Beacon-Viewers`. Nested groups work
+
+Then open **Active Directory > Connect a domain** in the console. It shows the domain controller's certificate for you to approve,
+then asks for the account and groups. After that:
+- People in those groups sign in as `name`, `DOMAIN\name` or `name@domain`. A local account with the same name is tried first.
+  Group changes and disabled accounts take effect within about 5 minutes, also for people already signed in.
+- **Active Directory** lists domain computers without the agent.
+- An enrollment key can approve a waiting PC when its name matches an enabled computer in the domain. Names can be faked, so keep
+  such keys short-lived. A re-imaged PC whose old record still exists waits for you, so you can merge the records.
+
+Keep a local administrator for when the domain is unavailable; Beacon does not let you remove the last one. One domain controller
+is supported per server. If the domain's own CA issued its certificate, renewals are accepted automatically.
+
 ## Development
 Smart App Control on Windows blocks unsigned local builds, so development uses the `tanium-lab` WSL distro:
 ```
 wsl -d tanium-lab -u root -- bash deploy/linux-dev.sh test
 ```
+The tests start their own Samba AD domain in an isolated network (`deploy/test-domain.sh`; needs the samba, samba-ad-dc and
+ldb-tools packages, with their services disabled). `deploy/test-domain.sh reset` deletes it.
 Other commands: `migrate <Name>` and `publish`. `FILTER=Category=Load` runs the 1,000-device test. PostgreSQL listens on port 5440 and its password is in `.local/`, which git ignores.

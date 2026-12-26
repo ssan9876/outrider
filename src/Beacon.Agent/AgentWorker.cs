@@ -107,7 +107,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         }
         var response = await client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(
             Environment.MachineName, Version, DateTimeOffset.UtcNow.AddMilliseconds(-Environment.TickCount64),
-            InventoryCollector.LoggedOnUser(), _inventory.Hash), cancel);
+            InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain), cancel);
         if (response.SendInventory)
         {
             await client.PostAsync("/agent/inventory", _inventory, cancel);

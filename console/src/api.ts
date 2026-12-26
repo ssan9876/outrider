@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 
 export type Role = "Viewer" | "Operator" | "Administrator";
-export interface Me { username: string; role: Role }
+export interface Me { username: string; role: Role; directory: boolean }
+export interface DirectoryStatus { connected: boolean; domain?: string; lastSyncAt?: string; lastError?: string }
+export interface DirectorySettings {
+  server: string; account: string; adminGroup?: string; operatorGroup?: string; viewerGroup?: string; syncMinutes: number;
+  certificateExpiresAt: string; renewsAutomatically: boolean;
+}
+export interface DirectoryCertificate { name: string; issuer: string; thumbprint: string; sha1: string; expiresAt: string; trusted: boolean }
+export interface DirectoryComputers {
+  counts: Record<string, number>; total: number; page: number; pageSize: number;
+  items: { id: string; name: string; container: string; osName?: string; lastLogonAt?: string; domainController: boolean; state: string; deviceId?: string }[];
+}
 export type DeviceStatus = "Pending" | "Active" | "Revoked";
 export interface Count { name: string; count: number }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target?: string; detail?: string; ip?: string }
 export interface DashboardData {
-  total: number; online: number; offline: number; pending: number; lowDisk: number;
+  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
@@ -24,14 +34,15 @@ export interface DeviceDetail extends Omit<DeviceRow, "duplicate"> {
   enrolledAt: string; enrolledWith?: string; bootTime?: string; osBuild?: string; architecture?: string; domain?: string;
   manufacturer?: string; model?: string; serialNumber?: string; hardwareId?: string; inventoryAt?: string;
   duplicates: { id: string; hostname: string; enrolledAt: string; lastSeenAt?: string }[]; inventory?: Inventory;
+  directory?: { name: string; container: string; enabled: boolean; lastLogonAt?: string; groups: string[] } | null;
   software: { name: string; version?: string; publisher?: string; installDate?: string }[];
 }
 export interface EnrollmentKey {
-  id: string; name: string; maxUses: number; useCount: number; requireApproval: boolean; tags: string[];
+  id: string; name: string; maxUses: number; useCount: number; requireApproval: boolean; approveFromDirectory: boolean; tags: string[];
   createdAt: string; createdBy: string; expiresAt: string; revokedAt?: string;
 }
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
-export interface UserRow { id: string; username: string; role: Role; disabled: boolean; createdAt: string; lastLoginAt?: string }
+export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; createdAt: string; lastLoginAt?: string }
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }

@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Beacon.Server.ActiveDirectory;
 using Beacon.Server.Api;
 using Beacon.Server.Data;
 using Beacon.Server.Security;
@@ -35,6 +36,7 @@ public static class ServerApp
         var ca = new CertificateAuthority(options);
 
         builder.Services.AddSingleton(options).AddSingleton(ca).AddSingleton<SetupToken>();
+        builder.Services.AddSingleton<DirectoryService>().AddHostedService(s => s.GetRequiredService<DirectoryService>());
         // PostgreSQL allows 100 connections by default and so does Npgsql's pool, which leaves none spare when every
         // device checks in at once. With a smaller pool the extra requests queue for a moment instead of failing.
         var database = new NpgsqlConnectionStringBuilder(options.Database);

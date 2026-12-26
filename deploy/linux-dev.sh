@@ -12,6 +12,8 @@ rsync -a --delete --exclude bin --exclude obj --exclude node_modules --exclude .
 cd "$work"
 case "${1:-test}" in
   test)
+    bash deploy/test-domain.sh start
+    set -a; . /root/beacon-ad/env; set +a
     BEACON_TEST_DB="Host=127.0.0.1;Port=5440;Database=postgres;Username=beacon;Password=$(cat "$src/.local/db-password")" \
       dotnet test tests/Beacon.Tests --logger "console;verbosity=${VERBOSITY:-normal}" --filter "${FILTER:-Category!=Load}" ;;
   migrate)

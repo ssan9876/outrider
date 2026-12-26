@@ -21,6 +21,7 @@ public sealed class ServerFixture : IAsyncLifetime
     private readonly string _directory = Directory.CreateTempSubdirectory("beacon-test").FullName;
     private WebApplication _app = null!;
 
+    public IServiceProvider Services => _app.Services;
     public int ConsolePort { get; } = FreePort();
     public int AgentPort { get; } = FreePort();
     public HttpClient Admin { get; private set; } = null!;
@@ -53,10 +54,10 @@ public sealed class ServerFixture : IAsyncLifetime
         return client;
     }
 
-    public async Task<AgentConfig> CreateKey(int maxUses = 1, bool requireApproval = false)
+    public async Task<AgentConfig> CreateKey(int maxUses = 1, bool requireApproval = false, bool approveFromDirectory = false)
     {
         var response = await Admin.PostAsJsonAsync("/api/enrollment-keys",
-            new { name = $"test {Guid.NewGuid():N}", maxUses, validDays = 1, requireApproval, tags = new[] { "lab" } });
+            new { name = $"test {Guid.NewGuid():N}", maxUses, validDays = 1, requireApproval, approveFromDirectory, tags = new[] { "lab" } });
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<AgentConfig>())!;
     }
@@ -100,8 +101,8 @@ public sealed class TestDevice(AgentConfig config, Guid id, X509Certificate2 cer
     public AgentConfig Config => config;
     public ServerClient Client { get; } = new(config.ServerUrl, config.ServerCaPem, certificate);
 
-    public Task<CheckInResponse> CheckIn(string hostname = "PC", string? hash = null) =>
-        Client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(hostname, "0.1.0", DateTimeOffset.Now, "LAB\\sam", hash), default);
+    public Task<CheckInResponse> CheckIn(string hostname = "PC", string? hash = null, string? domain = null) =>
+        Client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(hostname, "0.1.0", DateTimeOffset.Now, "LAB\\sam", hash, domain), default);
 
     public static string Csr(ECDsa key) => new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
 
