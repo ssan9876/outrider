@@ -198,7 +198,7 @@ public sealed class DirectoryTests(ServerFixture server) : IClassFixture<ServerF
     }
 
     [Theory]
-    [InlineData("nobody", null)]          // A valid account without a Beacon group.
+    [InlineData("nobody", null)]          // A valid account without an Outrider group.
     [InlineData("alice", "")]             // LDAP would report success for an empty password.
     [InlineData("alice", "Wrong-password-1")]
     [InlineData("al*", null)]
@@ -272,7 +272,7 @@ public sealed class DirectoryTests(ServerFixture server) : IClassFixture<ServerF
     {
         await Db(db => db.Directory.ExecuteUpdateAsync(s => s.SetProperty(d => d.Server, "10.77.0.99")));
         var (_, domain) = await SignIn("alice", Password);
-        Assert.Contains("local Beacon account", await Error(domain));
+        Assert.Contains("local Outrider account", await Error(domain));
         Assert.Equal(HttpStatusCode.NoContent, (await SignIn("admin", ServerFixture.AdminPassword)).Response.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await server.Admin.PostAsync("/api/directory/sync", null)).StatusCode);
         Assert.Contains("cannot be reached", (await Get("/api/directory")).GetProperty("lastError").GetString());

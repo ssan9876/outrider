@@ -30,7 +30,8 @@ public sealed record CheckInRequest(
     // Sent here as well as in the inventory, because a device waiting for approval may not send inventory yet.
     string? Domain = null);
 
-public sealed record CheckInResponse(string State, int IntervalSeconds, bool SendInventory);
+/// <param name="DeviceId">The record this device belongs to. It changes when an administrator merges two records.</param>
+public sealed record CheckInResponse(string State, int IntervalSeconds, bool SendInventory, Guid? DeviceId = null);
 
 public sealed record InventoryReport
 {

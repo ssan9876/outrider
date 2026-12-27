@@ -50,7 +50,7 @@ public static class DirectoryApi
     private static async Task<IResult> Connect(DirectoryRequest request, BeaconDb db, DirectoryService directory, HttpContext http)
     {
         if (!ValidServer(request.Server)) return AdminApi.Problem("Enter the domain controller's name or IP address.");
-        if (string.IsNullOrWhiteSpace(request.Account) || request.Account.Length > 256) return AdminApi.Problem("Enter the account Beacon should use.");
+        if (string.IsNullOrWhiteSpace(request.Account) || request.Account.Length > 256) return AdminApi.Problem("Enter the account Outrider should use.");
         if (request.SyncMinutes is < 5 or > 1440) return AdminApi.Problem("The sync interval must be between 5 and 1,440 minutes.");
         string? warning;
         try { warning = await directory.ConnectAsync(db, request, http.RequestAborted); }
@@ -106,7 +106,7 @@ public static class DirectoryApi
         var counts = await all.GroupBy(r => r.State).Select(g => new { g.Key, count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.count);
         if (!string.IsNullOrEmpty(state)) all = all.Where(r => r.State == state);
         if (AdminApi.Like(search) is { } like)
-            all = all.Where(r => EF.Functions.ILike(r.Computer.Name, like) || EF.Functions.ILike(r.Computer.Container, like) || EF.Functions.ILike(r.Computer.OsName!, like));
+            all = all.Where(r => EF.Functions.ILike(r.Computer.Name, like, "\\") || EF.Functions.ILike(r.Computer.Container, like, "\\") || EF.Functions.ILike(r.Computer.OsName!, like, "\\"));
         var total = await all.CountAsync();
         var items = await all.OrderBy(r => r.Computer.Name).ThenBy(r => r.Computer.Id).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)
             .Select(r => new { r.Computer.Id, r.Computer.Name, r.Computer.Container, r.Computer.OsName, r.Computer.LastLogonAt, r.Computer.DomainController, r.State, r.DeviceId }).ToListAsync();

@@ -6,6 +6,8 @@ import { ChangePassword, Login, Setup } from "./Auth";
 import { Dashboard } from "./Dashboard";
 import { DeviceDetailPage, Devices } from "./Devices";
 import { DirectoryPage } from "./Directory";
+import { JobPage, Jobs, NewJob, Scripts } from "./Jobs";
+import { Groups } from "./Targets";
 import { Audit, Enrollment, Users } from "./Admin";
 import { ErrorNote, PageHead } from "./ui";
 import "./styles.css";
@@ -39,14 +41,18 @@ function App() {
 }
 
 function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
-  const admin = me.role === "Administrator";
+  const admin = me.role === "Administrator", operator = me.role !== "Viewer";
   const { pathname } = useLocation();
   useEffect(() => { void window.scrollTo(0, 0); }, [pathname]);
   return <div className="shell">
     <nav className="side" aria-label="Main">
-      <div className="brand"><img src="/icon.svg" alt="" width="26" height="26" />Beacon</div>
+      <div className="brand"><img src="/icon.svg" alt="" width="26" height="26" />Outrider</div>
       <NavLink to="/" end>Dashboard</NavLink>
       <NavLink to="/devices">Devices</NavLink>
+      <NavLink to="/questions">Questions</NavLink>
+      <NavLink to="/actions">Actions</NavLink>
+      <NavLink to="/groups">Groups</NavLink>
+      {operator && <NavLink to="/scripts">Scripts</NavLink>}
       <NavLink to="/directory">Active Directory</NavLink>
       {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink></>}
       <div className="account">{me.directory ? <div className="who"><strong>{me.username}</strong><small>{me.role}</small></div>
@@ -58,6 +64,12 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
         <Route path="/" element={<Dashboard admin={admin} />} />
         <Route path="/devices" element={<Devices role={me.role} />} />
         <Route path="/devices/:id" element={<DeviceDetailPage role={me.role} />} />
+        {([["/questions", "Question"], ["/actions", "Action"]] as const).map(([path, kind]) => <Route key={path} path={path}>
+          <Route index element={<Jobs key={kind} kind={kind} role={me.role} />} />
+          {operator && <Route path="new" element={<NewJob key={kind} kind={kind} role={me.role} />} />}
+          <Route path=":id" element={<JobPage key={pathname} kind={kind} role={me.role} />} /></Route>)}
+        <Route path="/groups" element={<Groups role={me.role} />} />
+        {operator && <Route path="/scripts" element={<Scripts admin={admin} />} />}
         <Route path="/directory" element={<DirectoryPage admin={admin} />} />
         {!me.directory && <Route path="/password" element={<ChangePassword />} />}
         {admin && <><Route path="/enrollment" element={<Enrollment />} />

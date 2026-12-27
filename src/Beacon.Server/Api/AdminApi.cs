@@ -55,6 +55,7 @@ public static class AdminApi
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
+        JobApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         admin.MapGet("/enrollment-keys", ListKeys);
         admin.MapPost("/enrollment-keys", CreateKey);
         admin.MapPost("/enrollment-keys/{id:guid}/revoke", RevokeKey);
@@ -180,6 +181,7 @@ public static class AdminApi
         var cutoff = DateTimeOffset.UtcNow - options.OnlineWindow;
         var active = db.Devices.AsNoTracking().Where(d => d.Status == DeviceStatus.Active);
         var total = await active.CountAsync();
+        var week = DateTimeOffset.UtcNow.AddDays(-7);
         var online = await active.CountAsync(d => d.LastSeenAt > cutoff);
         return Results.Ok(new
         {
@@ -188,6 +190,8 @@ public static class AdminApi
             offline = total - online,
             pending = await db.Devices.CountAsync(d => d.Status == DeviceStatus.Pending),
             missingAgents = await DirectoryApi.MissingCount(db),
+            failedActions = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
+                && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Action)),
             lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
             operatingSystems = await active.GroupBy(d => d.OsName ?? "Unknown")
                 .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
@@ -215,9 +219,9 @@ public static class AdminApi
         if (Like(search) is { } like)
         {
             var term = search!.Replace("\0", "").Trim();
-            query = query.Where(d => EF.Functions.ILike(d.Hostname, like) || EF.Functions.ILike(d.LoggedOnUser!, like)
-                || EF.Functions.ILike(d.SerialNumber!, like) || EF.Functions.ILike(d.LastIp!, like)
-                || EF.Functions.ILike(d.OsName!, like) || d.Tags.Contains(term));
+            query = query.Where(d => EF.Functions.ILike(d.Hostname, like, "\\") || EF.Functions.ILike(d.LoggedOnUser!, like, "\\")
+                || EF.Functions.ILike(d.SerialNumber!, like, "\\") || EF.Functions.ILike(d.LastIp!, like, "\\")
+                || EF.Functions.ILike(d.OsName!, like, "\\") || d.Tags.Contains(term));
         }
         var total = await query.CountAsync();
         var items = await query.OrderBy(d => d.Hostname).ThenBy(d => d.Id).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)

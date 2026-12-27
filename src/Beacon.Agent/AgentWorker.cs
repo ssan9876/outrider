@@ -16,6 +16,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private DateTime _certificateExpires;
     private InventoryReport? _inventory;
     private DateTimeOffset _inventoryAt;
+    private Task _jobs = Task.CompletedTask;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -32,7 +33,10 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                     await Task.Delay(TimeSpan.FromSeconds(30), stop);
                     continue;
                 }
-                delay = TimeSpan.FromSeconds((await RunOnceAsync(stop)).IntervalSeconds);
+                var response = await RunOnceAsync(stop);
+                delay = TimeSpan.FromSeconds(response.IntervalSeconds);
+                // Starts once the device is approved. It then keeps itself running until the service stops.
+                if (response.State == AgentStates.Active && _jobs.IsCompleted) _jobs = StartJobs(stop);
                 failures = 0;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
@@ -48,6 +52,14 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
             // Jitter keeps many devices from arriving together, for example after a server restart.
             await Task.Delay(delay * (0.9 + Random.Shared.NextDouble() * 0.2), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+    }
+
+    private async Task StartJobs(CancellationToken stop)
+    {
+        // The server holds a request open for 90 seconds, so this connection needs more patience.
+        try { await new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), log).RunAsync(stop); }
+        catch (Exception e) when (!stop.IsCancellationRequested) { log.LogError("The job runner stopped and will start again: {Message}", e.Message); }
+        catch (OperationCanceledException) { }
     }
 
     /// <summary>Why the agent must stay quiet for now, or null when it may contact the server.</summary>
@@ -108,6 +120,11 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         var response = await client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(
             Environment.MachineName, Version, DateTimeOffset.UtcNow.AddMilliseconds(-Environment.TickCount64),
             InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain), cancel);
+        if (response.DeviceId is { } id && store.LoadState() is { } state && state.DeviceId != id)
+        {
+            log.LogInformation("This device's record was merged. It is now device {DeviceId}.", id);
+            store.SaveState(state with { DeviceId = id });
+        }
         if (response.SendInventory)
         {
             await client.PostAsync("/agent/inventory", _inventory, cancel);
@@ -154,13 +171,13 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         log.LogInformation("Device certificate renewed.");
     }
 
-    public ServerClient Connect(AgentConfig config)
+    private ServerClient Connect(AgentConfig config, TimeSpan? timeout = null)
     {
         var state = store.LoadState()!;
         var cert = store.FindCertificate(state.CertThumbprint)
             ?? throw new RejectedException("The device certificate is missing. Run 'beacon-agent reset' and enroll again.");
-        _certificateExpires = cert.NotAfter;
-        return new ServerClient(config.ServerUrl, config.ServerCaPem, cert);
+        if (timeout is null) _certificateExpires = cert.NotAfter;
+        return new ServerClient(config.ServerUrl, config.ServerCaPem, cert, timeout);
     }
 
     private void ResetClient()

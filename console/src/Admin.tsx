@@ -55,7 +55,7 @@ export function Enrollment() {
 }
 
 const RoleSelect = ({ value }: { value?: Role }) => <Field label="Role"><select name="role" defaultValue={value ?? "Viewer"}>
-  <option value="Viewer">Viewer: can look but not change</option><option value="Operator">Operator: can approve and tag devices</option>
+  <option value="Viewer">Viewer: can look but not change</option><option value="Operator">Operator: can manage devices and run saved scripts</option>
   <option value="Administrator">Administrator: full access</option></select></Field>;
 
 export function Users({ me }: { me: Me }) {
@@ -74,9 +74,9 @@ export function Users({ me }: { me: Me }) {
       <Field label="Password" hint="At least 12 characters"><input name="password" type="password" minLength={12} required autoComplete="new-password" /></Field><RoleSelect /></Form></Dialog>}
     {editing && editing !== "new" && <Dialog title={`Edit ${editing.username}`} close={close}><Form label="Save changes" cancel={close} submit={async f => {
       await api(`/users/${editing.id}`, "PUT", { role: f.get("role"), disabled: f.get("disabled") === "on", newPassword: f.get("password") || null }); close(); reload();
-    }}>{editing.directory ? <><p>This account's role and password come from the domain. You can block it from using Beacon.</p><input type="hidden" name="role" value={editing.role} /></> : <><RoleSelect value={editing.role} />
+    }}>{editing.directory ? <><p>This account's role and password come from the domain. You can block it from using Outrider.</p><input type="hidden" name="role" value={editing.role} /></> : <><RoleSelect value={editing.role} />
       <Field label="New password" hint="Leave empty to keep the current one"><input name="password" type="password" minLength={12} autoComplete="new-password" /></Field></>}
-      <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />{editing.directory ? "Block this account in Beacon" : "Disable this account"}</label></Form></Dialog>}
+      <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />{editing.directory ? "Block this account in Outrider" : "Disable this account"}</label></Form></Dialog>}
   </>;
 }
 

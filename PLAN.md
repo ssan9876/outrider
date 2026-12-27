@@ -1,9 +1,14 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-25: phases 1 to 3 are built. Phase 3 is tested against a throwaway Samba AD domain, not yet against a Windows domain.
-Phases 1 and 2 were tested with the server on Ubuntu 24.04 (0.2.0) and Windows Server 2025 (0.1.0), the x64
-agent on Windows Server 2025 (install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC), and 1,000 simulated devices.
-**Not tested yet:** the agent on Windows 11 and the Arm64 agent.
+Status 2026-12-27: phases 1 to 4 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
+
+- **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
+  install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
+- **Phase 3** passes against a Samba AD domain. On a real Windows domain, connecting and syncing work; signing in is not confirmed yet.
+- **Phase 4** was tested with the x64 agent on Windows Server 2025 (every built-in question and action, time limits, large output, restarts,
+  offline delivery) and with 1,000 simulated devices, which all answered one question in 4 seconds.
+- **Not tested yet:** the agent on Windows 11, the Arm64 agent, server versions after 0.1.0 on Windows, and automatic approval with a domain-joined PC.
+- **Left for phase 8:** MFA, roles limited to device groups, second-admin approval, deleting old results, and stopping a script that is already running.
 
 ## 1. Decisions
 
@@ -113,8 +118,8 @@ The server can run code as SYSTEM on every device, so these ship with the featur
 - Enrollment keys expire, have a device limit, and can be revoked. New devices can require approval.
 - Jobs are signed, addressed to specific devices and expire. Agents reject altered, replayed or misaddressed jobs.
 - Package files are checked by SHA-256 before running.
-- Roles are scoped to device groups. Every admin action goes to the audit log.
-- Large actions show the device count and need confirmation; optional second-admin approval.
+- Roles are scoped to device groups (phase 8). Every admin action goes to the audit log.
+- Large actions show the device count and need confirmation; optional second-admin approval (phase 8).
 - Secrets are encrypted at rest. No default passwords. MFA before use on real devices.
 
 ## 7. Build phases

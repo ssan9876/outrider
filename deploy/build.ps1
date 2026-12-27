@@ -32,4 +32,4 @@ foreach ($target in 'win-x64', 'linux-x64') {
     Invoke-Step "Server $target" { dotnet publish "$root\src\Beacon.Server" -c Release -r $target --self-contained -o $folder --nologo -v quiet }
     Copy-Item $agents $folder -Recurse
 }
-Write-Host "Beacon $version is in $out"
+Write-Host "Outrider $version is in $out"

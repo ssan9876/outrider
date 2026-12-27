@@ -11,6 +11,10 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<DeviceSoftware> Software => Set<DeviceSoftware>();
     public DbSet<DirectorySettings> Directory => Set<DirectorySettings>();
     public DbSet<DirectoryComputer> DirectoryComputers => Set<DirectoryComputer>();
+    public DbSet<DeviceGroup> Groups => Set<DeviceGroup>();
+    public DbSet<SavedScript> Scripts => Set<SavedScript>();
+    public DbSet<Job> Jobs => Set<Job>();
+    public DbSet<JobDevice> JobDevices => Set<JobDevice>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -40,6 +44,30 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.Property(x => x.Id).ValueGeneratedNever();
         });
         b.Entity<DirectoryComputer>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<DeviceGroup>(e =>
+        {
+            e.HasIndex(x => x.Name).IsUnique();
+            e.Property(x => x.RulesJson).HasColumnType("jsonb");
+        });
+        b.Entity<SavedScript>(e =>
+        {
+            e.HasIndex(x => new { x.Kind, x.Name }).IsUnique();
+            e.Property(x => x.Kind).HasConversion<string>();
+        });
+        b.Entity<Job>(e =>
+        {
+            e.Property(x => x.Kind).HasConversion<string>();
+            e.HasIndex(x => new { x.Kind, x.CreatedAt });
+        });
+        b.Entity<JobDevice>(e =>
+        {
+            e.HasKey(x => new { x.JobId, x.DeviceId });
+            e.Property(x => x.Status).HasConversion<string>();
+            e.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.DeviceId, x.Status });
+            // Agents and the clean-up task look only for unfinished work, which stays small while history grows.
+            e.HasIndex(x => x.Status).HasFilter("\"Status\" IN ('Waiting', 'Sent', 'Running')");
+        });
         b.Entity<AuditEntry>().HasIndex(x => x.At);
     }
 

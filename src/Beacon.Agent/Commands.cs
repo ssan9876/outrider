@@ -60,7 +60,7 @@ public static class Commands
             : store.LoadSeal() is not null ? ("Sealed for imaging", 2)
             : store.LoadState() is { } state ? ($"Enrolled as device {state.DeviceId}", 0)
             : ("Waiting to enroll", 1);
-        Console.WriteLine($"Beacon agent {AgentWorker.Version}: {text}{(config is null ? "" : $" ({config.ServerUrl})")}");
+        Console.WriteLine($"Outrider agent {AgentWorker.Version}: {text}{(config is null ? "" : $" ({config.ServerUrl})")}");
         return code;
     }
 

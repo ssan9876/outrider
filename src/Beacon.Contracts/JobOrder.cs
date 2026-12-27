@@ -1,0 +1,52 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+
+namespace Beacon.Contracts;
+
+/// <summary>
+/// One script for one device. The signature covers everything that matters, including the device, so an order cannot be altered,
+/// sent to another device or used after it expires. The agent also remembers finished orders, so none runs twice.
+/// </summary>
+/// <param name="Question">Questions only read information. Anything else is an action.</param>
+/// <param name="SignerPem">A certificate for signing jobs, issued by the server's private CA.</param>
+public sealed record JobOrder(Guid JobId, bool Question, string Script, int TimeoutSeconds, DateTimeOffset ExpiresAt, string Signature, string SignerPem)
+{
+    /// <summary>Code signing. Device and server certificates lack it, so they cannot sign jobs.</summary>
+    public const string SignerUsage = "1.3.6.1.5.5.7.3.3";
+
+    public static byte[] SignedBytes(Guid jobId, Guid deviceId, bool question, string script, int timeoutSeconds, DateTimeOffset expiresAt) =>
+        Encoding.UTF8.GetBytes(string.Join('\n', "beacon-job-v1", jobId, deviceId, question ? "question" : "action", timeoutSeconds,
+            expiresAt.ToUnixTimeSeconds(), Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(script)))));
+
+    /// <summary>Why a device must refuse this order, or null when it may run.</summary>
+    public string? Problem(Guid deviceId, string caPem, DateTimeOffset now)
+    {
+        try
+        {
+            using var ca = X509Certificate2.CreateFromPem(caPem);
+            using var signer = X509Certificate2.CreateFromPem(SignerPem);
+            using var chain = new X509Chain();
+            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.CustomTrustStore.Add(ca);
+            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            chain.ChainPolicy.DisableCertificateDownloads = true;
+            chain.ChainPolicy.ApplicationPolicy.Add(new Oid(SignerUsage));
+            if (!chain.Build(signer)) return "The signing certificate is not trusted, or this PC's clock is wrong.";
+            using var key = signer.GetECDsaPublicKey();
+            if (key is null || !key.VerifyData(SignedBytes(JobId, deviceId, Question, Script, TimeoutSeconds, ExpiresAt), Convert.FromBase64String(Signature), HashAlgorithmName.SHA256))
+                return "The signature is not valid for this device.";
+        }
+        catch (Exception e) when (e is CryptographicException or FormatException or ArgumentException) { return "The signature cannot be read."; }
+        return now >= ExpiresAt ? "It has expired, or this PC's clock is wrong." : null;
+    }
+}
+
+public sealed record WorkResponse(List<JobOrder> Jobs);
+
+/// <param name="ExitCode">Null when the script did not finish by itself. Error then says why.</param>
+public sealed record JobResult(int? ExitCode, string Output, bool Truncated, string? Error, long DurationMs)
+{
+    public const int MaxActionOutput = 64 * 1024;
+    public const int MaxQuestionOutput = 16 * 1024;
+}

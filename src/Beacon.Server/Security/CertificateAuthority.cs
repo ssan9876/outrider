@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Beacon.Contracts;
 
 namespace Beacon.Server.Security;
 
@@ -76,6 +77,27 @@ public sealed class CertificateAuthority
                 using var withKey = issued.CopyWithPrivateKey(key);
                 return _server = Usable(withKey);
             }
+        }
+    }
+
+    /// <summary>The key that signs jobs, with its certificate. Replaced 60 days before expiry; no job may last longer than 30.</summary>
+    public (ECDsa Key, string CertificatePem) JobSigner()
+    {
+        lock (_gate)
+        {
+            var certPath = Path.Combine(_directory, "jobs.crt");
+            var keyPath = Path.Combine(_directory, "jobs.key");
+            if (File.Exists(certPath) && File.Exists(keyPath))
+            {
+                var pem = File.ReadAllText(certPath);
+                using var saved = X509Certificate2.CreateFromPem(pem, File.ReadAllText(keyPath));
+                if (saved.NotAfter > DateTime.Now.AddDays(60) && IsIssuedHere(saved, JobOrder.SignerUsage)) return (saved.GetECDsaPrivateKey()!, pem);
+            }
+            var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var issued = Issue(new PublicKey(key), "CN=Beacon Jobs", JobOrder.SignerUsage, TimeSpan.FromDays(397), null);
+            WriteSecret(keyPath, key.ExportPkcs8PrivateKeyPem());
+            File.WriteAllText(certPath, issued.ExportCertificatePem());
+            return (key, issued.ExportCertificatePem());
         }
     }
 

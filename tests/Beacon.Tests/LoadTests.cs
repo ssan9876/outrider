@@ -4,7 +4,12 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using Beacon.Contracts;
+using Beacon.Server.Data;
+using Beacon.Server.Jobs;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
 
 namespace Beacon.Tests;
@@ -61,7 +66,42 @@ public sealed class LoadTests(ServerFixture server, ITestOutputHelper output) : 
         var list = Stopwatch.StartNew();
         (await server.Admin.GetAsync("/api/devices?search=PC-05")).EnsureSuccessStatusCode();
         output.WriteLine($"Device search: {list.ElapsedMilliseconds} ms");
+
+        // Every device holds a live connection and answers one question for the whole fleet.
+        var waiting = devices.Select(d => d.PostAsJsonAsync("/agent/work", new { })).ToList();
+        var signal = server.Services.GetRequiredService<WorkSignal>();
+        var ids = await Db(db => db.Devices.Select(d => d.Id).ToListAsync());
+        clock.Restart();
+        while (!ids.All(signal.IsConnected))
+        {
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), "Not every live connection opened.");
+            await Task.Delay(50);
+        }
+        output.WriteLine($"{Devices} live connections opened in {clock.Elapsed.TotalSeconds:0.0} s");
+        clock.Restart();
+        using var asked = await server.Admin.PostAsJsonAsync("/api/jobs", new { kind = "Question", builtIn = "uptime", target = new { all = true }, expectedDevices = Devices });
+        Assert.True(asked.IsSuccessStatusCode, await asked.Content.ReadAsStringAsync());
+        var job = (await asked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        output.WriteLine($"Question signed and saved for every device: {clock.Elapsed.TotalSeconds:0.0} s");
+        await Measure("Answer", Devices, Devices, async i =>
+        {
+            using var work = await waiting[i];
+            Assert.Equal(job, Assert.Single((await work.Content.ReadFromJsonAsync<WorkResponse>())!.Jobs).JobId);
+            using var response = await devices[i].PostAsJsonAsync($"/agent/jobs/{job}/result", new JobResult(0, $"{i % 7}", false, null, 100));
+            response.EnsureSuccessStatusCode();
+        });
+        output.WriteLine($"From asking to the last answer: {clock.Elapsed.TotalSeconds:0.0} s");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), "Answers should arrive within seconds.");
+        var answers = await server.Admin.GetFromJsonAsync<JsonElement>($"/api/jobs/{job}/answers");
+        Assert.Equal(7, answers.GetProperty("total").GetInt32());
+        Assert.Equal(Devices, answers.GetProperty("items").EnumerateArray().Sum(a => a.GetProperty("count").GetInt32()));
         foreach (var device in devices) device.Dispose();
+    }
+
+    private async Task<T> Db<T>(Func<BeaconDb, Task<T>> action)
+    {
+        await using var scope = server.Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<BeaconDb>());
     }
 
     private static async Task CheckIn(HttpClient device)
@@ -88,7 +128,7 @@ public sealed class LoadTests(ServerFixture server, ITestOutputHelper output) : 
         };
         handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         if (certificate is not null) handler.SslOptions.LocalCertificateSelectionCallback = (_, _, _, _, _) => certificate;
-        return new HttpClient(handler) { BaseAddress = new Uri($"https://localhost:{server.AgentPort}"), Timeout = TimeSpan.FromSeconds(60) };
+        return new HttpClient(handler) { BaseAddress = new Uri($"https://localhost:{server.AgentPort}"), Timeout = TimeSpan.FromSeconds(100) };
     }
 
     private async Task<TimeSpan> Measure(string name, int count, int parallel, Func<int, Task> action)

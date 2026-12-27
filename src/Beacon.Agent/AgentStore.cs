@@ -16,7 +16,7 @@ public sealed class AgentStore
     private readonly string _configPath;
     private readonly string _statePath;
     private readonly string _sealPath;
-    private readonly string _directory;
+    public string Directory { get; }
     private readonly bool _machine;
 
     public static string DefaultDirectory { get; } =
@@ -26,7 +26,7 @@ public sealed class AgentStore
     {
         using var me = WindowsIdentity.GetCurrent();
         _machine = new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator) || me.IsSystem;
-        _directory = directory;
+        Directory = directory;
         var dir = new DirectoryInfo(directory);
         if (directory == DefaultDirectory)
         {
@@ -76,11 +76,11 @@ public sealed class AgentStore
     public void SaveConfig(AgentConfig config) => Save(_configPath, config);
     public void SaveState(AgentState state) => Save(_statePath, state);
 
-    private static T? Load<T>(string path) where T : class =>
+    public static T? Load<T>(string path) where T : class =>
         File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) : null;
 
     /// <summary>Write then rename, so a power cut cannot leave a half-written file.</summary>
-    private static void Save<T>(string path, T value)
+    public static void Save<T>(string path, T value)
     {
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value, Json));
         File.Move(path + ".tmp", path, overwrite: true);
@@ -141,6 +141,6 @@ public sealed class AgentStore
     public void RemoveAll()
     {
         Reset();
-        Directory.Delete(_directory, recursive: true);
+        System.IO.Directory.Delete(Directory, recursive: true);
     }
 }

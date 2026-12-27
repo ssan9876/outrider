@@ -107,7 +107,7 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
             db.Directory.Add(settings);
             await db.SaveChangesAsync(cancel);
             await tx.CommitAsync(cancel);
-            return privileged ? "This account has administrator rights in the domain, or once had them. Beacon only reads, so use an ordinary account instead." : null;
+            return privileged ? "This account has administrator rights in the domain, or once had them. Outrider only reads, so use an ordinary account instead." : null;
         }
         finally { _gate.Release(); }
     }
@@ -144,7 +144,7 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
     // ---- Sign-in ----
 
     /// <summary>
-    /// Checks the person's role first and the password second. Passwords of people without a Beacon role are never tried,
+    /// Checks the person's role first and the password second. Passwords of people without an Outrider role are never tried,
     /// so this page cannot be used to guess passwords or lock accounts across the whole domain.
     /// </summary>
     public async Task<DirectorySignIn> SignInAsync(BeaconDb db, string typed, string password, CancellationToken cancel)
@@ -160,7 +160,7 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
             if (await client.FindUserAsync(typed, settings.NetbiosName, limit.Token) is not { } entry) return new(null, "No such domain user");
             var id = DirectoryClient.Id(entry);
             if (!DirectoryClient.IsEnabled(entry)) return new(null, "The domain account is disabled");
-            if (await RoleAsync(client, settings, entry, limit.Token) is not { } role) return new(null, "Not in a Beacon group");
+            if (await RoleAsync(client, settings, entry, limit.Token) is not { } role) return new(null, "Not in an Outrider group");
             var now = DateTimeOffset.UtcNow;
             if (_failures.TryGetValue(id, out var past) && past.LockedUntil > now) return new(null, "Too many failed sign-ins");
             try { (await DirectoryClient.OpenAsync(DirectoryEndpoint.From(settings), entry.Dn, password, limit.Token)).Dispose(); }
@@ -168,13 +168,13 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
             {
                 return new(null, "Password expired", "Your domain password has expired. Change it in Windows, then sign in here.");
             }
-            catch (DirectoryCredentialException)
+            catch (DirectoryCredentialException e)
             {
                 var count = _failures.AddOrUpdate(id, (1, default), (_, old) => (old.Count + 1, old.LockedUntil)).Count;
-                if (count < MaxFailedLogins) return new(null, "Wrong password");
+                if (count < MaxFailedLogins) return new(null, e.Message);
                 _failures[id] = (0, now.AddMinutes(15));
                 db.AddAudit(typed, "user.locked", typed, "Too many failed sign-ins");
-                return new(null, "Wrong password");
+                return new(null, e.Message);
             }
             _failures.TryRemove(id, out _);
             return await Record(db, settings, entry, id, role, now, cancel);
@@ -186,7 +186,7 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
     private DirectorySignIn Unavailable(string reason)
     {
         log.LogWarning("Active Directory sign-in is unavailable: {Reason}", reason);
-        return new(null, reason, "Domain sign-in is not available right now. Use a local Beacon account.");
+        return new(null, reason, "Domain sign-in is not available right now. Use a local Outrider account.");
     }
 
     private static async Task<DirectorySignIn> Record(BeaconDb db, DirectorySettings settings, LdapEntry entry, Guid id, UserRole role, DateTimeOffset now, CancellationToken cancel)
@@ -195,13 +195,13 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
         var normalized = name.ToLowerInvariant();
         if (await db.Users.SingleOrDefaultAsync(u => u.NormalizedUsername == normalized && u.DirectoryId != id, cancel) is { } other)
         {
-            if (other.DirectoryId is null) return new(null, "A local Beacon account has the same name");
+            if (other.DirectoryId is null) return new(null, "A local Outrider account has the same name");
             // The old account was deleted from the domain and its name was given to someone new.
             db.Users.Remove(other);
             await db.SaveChangesAsync(cancel);
         }
         var user = await db.Users.SingleOrDefaultAsync(u => u.DirectoryId == id, cancel);
-        if (user is { Disabled: true }) return new(null, "Blocked in Beacon");
+        if (user is { Disabled: true }) return new(null, "Blocked in Outrider");
         if (user is null) db.Users.Add(user = new User { Username = name, NormalizedUsername = normalized, DirectoryId = id, CreatedAt = now });
         if (user.Role != role) user.SecurityStamp = Guid.NewGuid();
         (user.Username, user.NormalizedUsername, user.Role, user.DirectoryCheckedAt) = (name, normalized, role, now);
@@ -235,9 +235,9 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
                 db.AddAudit("Active Directory", "user.updated", user.Username, $"{user.Role} to {role}");
                 user.Role = role.Value;
             }
-            else if (!user.Disabled) // A block set in Beacon must outlast a change in the domain.
+            else if (!user.Disabled) // A block set in Outrider must outlast a change in the domain.
             {
-                db.AddAudit("Active Directory", "user.access-removed", user.Username, "No longer an enabled member of a Beacon group");
+                db.AddAudit("Active Directory", "user.access-removed", user.Username, "No longer an enabled member of an Outrider group");
                 db.Users.Remove(user);
             }
         }

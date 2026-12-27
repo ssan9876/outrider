@@ -1,5 +1,5 @@
 @echo off
-rem Installs the Beacon agent silently. Run it as administrator in full Windows, not in Windows PE.
+rem Installs the Outrider agent silently. Run it as administrator in full Windows, not in Windows PE.
 rem   install.cmd          install, or upgrade, and enroll this PC
 rem   install.cmd /image   install into a reference image; PCs deployed from the image enroll themselves
 rem Exit codes: 0 success, 3010 success but a restart is needed, anything else is a failure.

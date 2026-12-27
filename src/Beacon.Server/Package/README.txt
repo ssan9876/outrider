@@ -1,4 +1,4 @@
-Beacon agent package
+Outrider agent package
 
 Extract every file into one folder. Run this as administrator, or as SYSTEM from your imaging tool:
 

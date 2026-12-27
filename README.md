@@ -1,8 +1,16 @@
-# Beacon (working name)
+# Outrider
 
-Tanium-style device management for a LAN: one server, a browser console, and an agent on each Windows PC.
-See [PLAN.md](PLAN.md) for the design and phases. Phases 1 to 3 are built: enrollment, check-in, inventory, dashboard,
-users and roles, the audit log, install packages for imaging tools, record merging for re-imaged PCs, and Active Directory.
+Device management for a LAN: one server, a browser console, and an agent that rides along on each Windows PC and reports back.
+Ask every PC a question and get answers in seconds, run scripts on chosen groups, and see hardware, software and patches at a glance.
+Inspired by Tanium's way of working. It is an independent project, not affiliated with or compatible with Tanium.
+
+> **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. There is no multi-factor
+> sign-in yet, the agent is not code-signed, and there has been no independent security review.
+
+Built so far (phases 1 to 4 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+imaging tools, Active Directory, live questions, actions and device groups. Next is software deployment, then patching and a self-service portal.
+
+`beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
 | Folder | Contents |
 |---|---|
@@ -50,9 +58,21 @@ On a PC, `"C:\Program Files\Beacon\Agent\beacon-agent.exe" status` shows its sta
 image, 3 not configured). Other commands: `inventory`, `configure <file> [--image]`, `unseal`, `reset`. Messages go to the
 Windows Application event log. Uninstalling removes the device's key and settings.
 
+## Questions, actions and groups
+- **Questions** read something from devices, such as free disk space or a pending restart, and count the answers as they arrive.
+  Select answers to start an action on exactly those devices or save them as a group.
+- **Actions** run a PowerShell script as SYSTEM, after you confirm the number of devices. You can limit how many devices run it at the
+  same time and stop after a number of failures. Offline devices run it if they return in time.
+- **Groups** are chosen by hand or follow rules: name, operating system, tag, domain, AD location or group, IP address, software, model.
+- **Scripts** is the library. Viewers see results but no action output, operators run what is in the library, and only administrators write scripts.
+
+Agents need version 0.4 or later. Each order is signed for one device, expires, and runs at most once. If a PC stops in the middle,
+the result is reported as unknown and the script is not repeated. Stopping an action does not end scripts that are already running.
+Roles apply to all devices for now, and past results are kept indefinitely.
+
 ## Active Directory (optional)
-Beacon only reads from the domain, over secure LDAP (port 636). In the domain, create:
-- An ordinary user for Beacon, such as `svc-beacon`, with no administrator rights
+Outrider only reads from the domain, over secure LDAP (port 636). In the domain, create:
+- An ordinary user for Outrider, such as `svc-beacon`, with no administrator rights
 - Up to three security groups, such as `Beacon-Admins`, `Beacon-Operators` and `Beacon-Viewers`. Nested groups work
 
 Then open **Active Directory > Connect a domain** in the console. It shows the domain controller's certificate for you to approve,
@@ -63,7 +83,7 @@ then asks for the account and groups. After that:
 - An enrollment key can approve a waiting PC when its name matches an enabled computer in the domain. Names can be faked, so keep
   such keys short-lived. A re-imaged PC whose old record still exists waits for you, so you can merge the records.
 
-Keep a local administrator for when the domain is unavailable; Beacon does not let you remove the last one. One domain controller
+Keep a local administrator for when the domain is unavailable; Outrider does not let you remove the last one. One domain controller
 is supported per server. If the domain's own CA issued its certificate, renewals are accepted automatically.
 
 ## Development

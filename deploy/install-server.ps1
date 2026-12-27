@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-  Installs or upgrades the Beacon server as a Windows service.
+  Installs or upgrades the Outrider server as a Windows service.
 .EXAMPLE
   .\install-server.ps1 -Files .\server -PublicHost beacon.lab.local
 #>
@@ -24,7 +24,7 @@ if (-not (Test-Path $settings)) {
 }
 if (Get-Service $name -ErrorAction Ignore) { Stop-Service $name -Force }
 else {
-    New-Service -Name $name -DisplayName 'Beacon Server' -BinaryPathName "`"$app\beacon-server.exe`"" -StartupType Automatic | Out-Null
+    New-Service -Name $name -DisplayName 'Outrider Server' -BinaryPathName "`"$app\beacon-server.exe`"" -StartupType Automatic | Out-Null
     # A virtual account: no password, and far fewer rights than SYSTEM.
     sc.exe config $name obj= "NT SERVICE\$name" | Out-Null
     if ($LASTEXITCODE) { throw 'Could not set the service account.' }

@@ -4,7 +4,7 @@ import { ago, api, ApiError, useApi, when, type DirectoryCertificate, type Direc
 import { Dialog, ErrorNote, Field, Form, PageHead } from "./ui";
 
 const states: Record<string, { label: string; note: string }> = {
-  missing: { label: "No agent", note: "In use, but without the Beacon agent. Install it on these." },
+  missing: { label: "No agent", note: "In use, but without the Outrider agent. Install it on these." },
   managed: { label: "Has agent", note: "The agent is installed and reports the same name and domain." },
   stale: { label: "Not in use", note: "No agent, and no sign-in to the domain for 60 days. These may be old records you can clean up in Active Directory." },
   disabled: { label: "Disabled", note: "No agent, and the computer account is disabled." },
@@ -35,7 +35,7 @@ export function DirectoryPage({ admin }: { admin: boolean }) {
       {(syncError ?? status.lastError) && <p className="notice" role="alert">The last sync failed: {syncError ?? status.lastError} The list below may be out of date.</p>}
       <Computers key={version} /></>
       : <section className="panel empty"><h2>No domain connected</h2>
-        <p>Connect a domain to sign in with domain accounts, find computers without the agent, and approve new devices automatically. Beacon only reads from the domain.</p>
+        <p>Connect a domain to sign in with domain accounts, find computers without the agent, and approve new devices automatically. Outrider only reads from the domain.</p>
         {admin && <button className="primary" onClick={() => setEditing(true)}>Connect a domain</button>}</section>}
     {editing && <Settings close={() => setEditing(false)} connected={status.connected} done={message => { setEditing(false); setNotice(message); changed(); }} />}
   </>;
@@ -90,12 +90,12 @@ function Settings({ close, connected, done }: { close: () => void; connected: bo
       const address = text(f, "server");
       const found = await api<DirectoryCertificate>("/directory/certificate", "POST", { server: address });
       setServer(address); setCertificate(found); setStep(found.trusted ? "account" : "certificate");
-    }}><Field label="Domain controller" hint="Its full name, or its IP address if the Beacon server cannot look up domain names">
+    }}><Field label="Domain controller" hint="Its full name, or its IP address if the Outrider server cannot look up domain names">
       <input name="server" required autoFocus defaultValue={server} placeholder="dc01.example.local" autoComplete="off" /></Field>
       {connected && <button type="button" className="quiet" onClick={() => setStep("disconnect")}>Disconnect this domain</button>}</Form></Dialog>;
 
   if (step === "certificate" && certificate) return <Dialog title="Is this your domain controller?" close={close}>
-    <p>{server} presented this certificate. Beacon sends the account's password only to a server you trust.</p>
+    <p>{server} presented this certificate. Outrider sends the account's password only to a server you trust.</p>
     <dl><div><dt>Name</dt><dd>{certificate.name}</dd></div><div><dt>Issued by</dt><dd>{certificate.issuer}</dd></div><div><dt>Expires</dt><dd>{when(certificate.expiresAt)}</dd></div>
       <div><dt>Thumbprint</dt><dd><code>{certificate.sha1}</code></dd></div></dl>
     <p className="muted">To be certain, compare the thumbprint on the domain controller: run <code>certlm.msc</code>, open Personal, then Certificates, and look at the certificate's details.</p>
@@ -110,13 +110,13 @@ function Settings({ close, connected, done }: { close: () => void; connected: bo
       done([result.warning, result.error].filter(Boolean).join(" ") || undefined);
     }}>
       <Field label="Account" hint="An ordinary domain user with no administrator rights"><input name="account" required defaultValue={current?.account} autoFocus autoComplete="off" placeholder="svc-beacon" /></Field>
-      <Field label="Password" hint={connected ? "Leave empty to keep the current one, unless the server or account changed" : "Stored encrypted on the Beacon server"}>
+      <Field label="Password" hint={connected ? "Leave empty to keep the current one, unless the server or account changed" : "Stored encrypted on the Outrider server"}>
         <input name="password" type="password" required={!connected} autoComplete="new-password" /></Field>
-      <fieldset><legend>Domain groups that can sign in to Beacon</legend>
+      <fieldset><legend>Domain groups that can sign in to Outrider</legend>
         <Field label="Administrators"><input name="adminGroup" defaultValue={current ? current.adminGroup : "Beacon-Admins"} autoComplete="off" /></Field>
         <Field label="Operators"><input name="operatorGroup" defaultValue={current ? current.operatorGroup : "Beacon-Operators"} autoComplete="off" /></Field>
         <Field label="Viewers" hint="Leave a group empty if you do not need it"><input name="viewerGroup" defaultValue={current ? current.viewerGroup : "Beacon-Viewers"} autoComplete="off" /></Field></fieldset>
       <Field label="Sync computers every (minutes)"><input name="syncMinutes" type="number" min={5} max={1440} required defaultValue={current?.syncMinutes ?? 60} /></Field>
-      {current && !current.renewsAutomatically && <p className="muted">Beacon could not find the authority that issued this certificate in the domain. When the certificate is renewed, trust the new one here.</p>}
+      {current && !current.renewsAutomatically && <p className="muted">Outrider could not find the authority that issued this certificate in the domain. When the certificate is renewed, trust the new one here.</p>}
     </Form></Dialog>;
 }

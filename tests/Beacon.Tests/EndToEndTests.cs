@@ -54,6 +54,8 @@ public sealed class EndToEndTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Equal(1, (await Get("/api/devices?search=inv-pc")).GetProperty("total").GetInt32());
         Assert.Equal(1, (await Get("/api/devices?search=inv-pc&status=lowdisk")).GetProperty("total").GetInt32());
         Assert.Equal(0, (await Get("/api/devices?search=inv_pc")).GetProperty("total").GetInt32());
+        await device.CheckIn("INV_PC%", "h2");
+        Assert.Equal(1, (await Get("/api/devices?search=inv_pc%25")).GetProperty("total").GetInt32());
         Assert.True((await Get("/api/dashboard")).GetProperty("online").GetInt32() >= 1);
     }
 

@@ -8,7 +8,7 @@ const Card = ({ title, note, children }: { title: string; note?: ReactNode; chil
 const text = (data: FormData, name: string) => String(data.get(name) ?? "");
 
 export const Setup = ({ done }: { done: () => void }) =>
-  <Card title="Set up Beacon" note={<>Create the first administrator. The setup token is in <code>setup-token.txt</code> in the server's data folder.</>}>
+  <Card title="Set up Outrider" note={<>Create the first administrator. The setup token is in <code>setup-token.txt</code> in the server's data folder.</>}>
     <Form label="Create administrator" submit={async d => {
       await api("/setup", "POST", { token: text(d, "token"), username: text(d, "username"), password: text(d, "password") });
       done();
@@ -20,7 +20,7 @@ export const Setup = ({ done }: { done: () => void }) =>
   </Card>;
 
 export const Login = ({ done }: { done: () => void }) =>
-  <Card title="Sign in to Beacon">
+  <Card title="Sign in to Outrider">
     <Form label="Sign in" submit={async d => {
       await api("/auth/login", "POST", { username: text(d, "username"), password: text(d, "password") });
       done();

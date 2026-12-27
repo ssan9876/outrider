@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Beacon.Contracts;
 using Beacon.Server.Data;
+using Beacon.Server.Jobs;
 using Beacon.Server.Security;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,6 +19,9 @@ public static class AgentApi
         app.MapPost("/agent/checkin", CheckIn);
         app.MapPost("/agent/inventory", ReceiveInventory);
         app.MapPost("/agent/renew", Renew);
+        app.MapPost("/agent/work", Work);
+        app.MapPost("/agent/jobs/{id:guid}/started", JobStarted);
+        app.MapPost("/agent/jobs/{id:guid}/result", JobFinished);
     }
 
     private static async Task<IResult> Enroll(EnrollRequest request, BeaconDb db, CertificateAuthority ca, HttpContext http)
@@ -89,7 +93,7 @@ public static class AgentApi
         await db.SaveChangesAsync();
         var active = device.Status == DeviceStatus.Active;
         return Results.Ok(new CheckInResponse(active ? AgentStates.Active : AgentStates.Pending, options.CheckInSeconds,
-            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash)));
+            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash), device.Id));
     }
 
     private static async Task<IResult> ReceiveInventory(InventoryReport report, BeaconDb db, HttpContext http)
@@ -153,6 +157,34 @@ public static class AgentApi
     }
 
     /// <summary>
+    /// The agent's live connection: the request stays open until there is work or the time is up, then the agent asks again.
+    /// A server restart or network fault only means that the agent has to ask once more.
+    /// </summary>
+    private static async Task<IResult> Work(BeaconDb db, JobService jobs, IHostApplicationLifetime app, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        await db.SaveChangesAsync(); // Authenticate may have switched to a renewed certificate.
+        var id = device.Id;
+        db.ChangeTracker.Clear();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, app.ApplicationStopping);
+        try { return Results.Ok(new WorkResponse(await jobs.WaitForWorkAsync(db, id, stop.Token))); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Results.Ok(new WorkResponse([])); }
+    }
+
+    /// <summary>409 tells the agent not to run it, because the job was cancelled in the meantime.</summary>
+    private static async Task<IResult> JobStarted(Guid id, BeaconDb db, JobService jobs, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return await jobs.StartedAsync(db, id, device.Id) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> JobFinished(Guid id, JobResult result, BeaconDb db, JobService jobs, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return await jobs.FinishedAsync(db, id, device.Id, result) ? Results.NoContent() : Results.NotFound();
+    }
+
+    /// <summary>
     /// The TLS layer has already checked that our CA issued the certificate. This maps it to a device and
     /// enforces revocation on every request.
     /// </summary>
@@ -174,9 +206,12 @@ public static class AgentApi
         cert.GetCertHashString(HashAlgorithmName.SHA256);
 
     /// <summary>Device-supplied text is untrusted: PostgreSQL rejects NUL characters, and lengths need a limit.</summary>
-    private static string? Clean(string? value, int max)
+    public static string? Clean(string? value, int max)
     {
         value = value?.Replace("\0", "").Trim();
-        return string.IsNullOrEmpty(value) ? null : value.Length > max ? value[..max] : value;
+        if (string.IsNullOrEmpty(value)) return null;
+        if (value.Length <= max) return value;
+        // Half of a two-part character, such as an emoji, cannot be stored.
+        return value[..(char.IsHighSurrogate(value[max - 1]) ? max - 1 : max)];
     }
 }

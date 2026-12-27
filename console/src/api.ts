@@ -16,7 +16,7 @@ export type DeviceStatus = "Pending" | "Active" | "Revoked";
 export interface Count { name: string; count: number }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target?: string; detail?: string; ip?: string }
 export interface DashboardData {
-  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; lowDisk: number;
+  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
@@ -43,6 +43,23 @@ export interface EnrollmentKey {
 }
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
 export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; createdAt: string; lastLoginAt?: string }
+
+export type JobKind = "Question" | "Action";
+export type RuleField = "Name" | "OperatingSystem" | "Tag" | "Domain" | "Location" | "DirectoryGroup" | "IpAddress" | "Software" | "Model";
+export type RuleOperator = "Is" | "IsNot" | "Contains" | "NotContains";
+export interface GroupRule { field: RuleField; operator: RuleOperator; value: string }
+export interface DeviceGroup { id: string; name: string; description?: string; deviceIds: string[]; rules?: GroupRule[] | null; updatedAt: string; updatedBy: string; count: number }
+export type Target = { all: true } | { groupId: string } | { deviceIds: string[] } | { rules: GroupRule[] };
+export interface TargetPreview { text: string; count: number; online: number; outdated: number; sample: string[]; devices?: { id: string; hostname: string }[] | null }
+export interface Script { id: string; builtIn: boolean; name: string; description: string; body: string; timeoutSeconds: number; updatedAt?: string; updatedBy?: string }
+export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; expiresAt: string; endedAt?: string; endReason?: string; counts: Record<string, number> }
+export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
+export interface Job extends JobSummary { kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number }
+export interface JobResultRow {
+  deviceId: string; hostname: string; status: string; finishedAt?: string; exitCode?: number; error?: string; durationMs?: number; output?: string; truncated?: boolean;
+}
+export interface JobDevices { total: number; page: number; pageSize: number; deviceIds: string[]; items: JobResultRow[] }
+export interface Answers { total: number; items: { answer: string; count: number; deviceIds: string[] }[] }
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -96,7 +113,10 @@ export function useApi<T>(path: string, refreshSeconds = 0) {
       (e: Error) => { if (current) setState(s => ({ path, data: s.path === path ? s.data : undefined, error: e.message })); });
     void load();
     const timer = refreshSeconds ? setInterval(() => { if (!document.hidden) void load(); }, refreshSeconds * 1000) : 0;
-    return () => { current = false; clearInterval(timer); };
+    // Hidden tabs are not refreshed, so catch up when someone looks at one again.
+    const shown = () => { if (refreshSeconds && !document.hidden) void load(); };
+    document.addEventListener("visibilitychange", shown);
+    return () => { current = false; clearInterval(timer); document.removeEventListener("visibilitychange", shown); };
   }, [path, refreshSeconds, version]);
   const reload = useCallback(() => setVersion(v => v + 1), []);
   return { data: state.path === path ? state.data : undefined, error: state.error, reload };

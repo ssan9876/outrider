@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ago, api, size, useApi, when, type DeviceDetail, type DeviceList, type Role } from "./api";
-import { Dialog, ErrorNote, Field, Form, PageHead, Status, Tags } from "./ui";
+import { DeviceActions } from "./Jobs";
+import { devices } from "./Targets";
+import { Dialog, ErrorNote, Field, Form, PageHead, Pager, Status, Tags } from "./ui";
 
 export function Devices({ role }: { role: Role }) {
   const [params, setParams] = useSearchParams();
@@ -22,18 +24,21 @@ export function Devices({ role }: { role: Role }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const pending = role !== "Viewer" && status === "pending" ? data?.items.map(d => d.id) ?? [] : [];
-  const picked = chosen.filter(id => pending.includes(id));
+  const navigate = useNavigate();
+  const approving = status === "pending";
+  // Pending devices can be approved and active ones can receive an action. Only what is on screen counts as selected.
+  const eligible = role === "Viewer" ? [] : data?.items.filter(d => d.status === (approving ? "Pending" : "Active")).map(d => d.id) ?? [];
+  const picked = chosen.filter(id => eligible.includes(id));
   const approve = () => {
     setBusy(true);
     api("/devices/approve", "POST", { ids: picked }).then(() => { setChosen([]); setActionError(undefined); reload(); }, (e: Error) => setActionError(e.message))
       .finally(() => setBusy(false));
   };
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   return <>
     <PageHead title="Devices" note={data && `${data.total.toLocaleString()} ${data.total === 1 ? "device" : "devices"}`}>
-      {pending.length > 0 && <button className="primary" disabled={!picked.length || busy} onClick={approve}>
-        {picked.length ? `Approve ${picked.length} selected` : "Approve selected"}</button>}
+      {eligible.length > 0 && (approving ? <button className="primary" disabled={!picked.length || busy} onClick={approve}>
+        {picked.length ? `Approve ${picked.length} selected` : "Approve selected"}</button>
+        : <button disabled={!picked.length} onClick={() => navigate("/actions/new", { state: { deviceIds: picked } })}>{picked.length ? `New action on ${devices(picked.length)}` : "New action on selected"}</button>)}
     </PageHead>
     <div className="filters">
       <input type="search" aria-label="Search devices" placeholder="Name, user, IP, serial, OS or exact tag" value={typed} onChange={e => setTyped(e.target.value)} />
@@ -45,21 +50,20 @@ export function Devices({ role }: { role: Role }) {
     <ErrorNote message={actionError ?? error} />
     {data && (data.items.length === 0 ? <section className="panel empty"><p>No devices match. Change the search or status filter.</p></section> :
       <div className="table-wrap"><table>
-        <thead><tr>{pending.length > 0 && <th><input type="checkbox" aria-label="Select all on this page" checked={picked.length === pending.length}
-          onChange={e => setChosen(e.target.checked ? pending : [])} /></th>}<th>Name</th><th>Status</th><th>Last seen</th><th>Operating system</th><th>User</th><th>IP address</th><th>Tags</th></tr></thead>
+        <thead><tr>{eligible.length > 0 && <th><input type="checkbox" aria-label="Select all on this page" checked={picked.length === eligible.length}
+          onChange={e => setChosen(e.target.checked ? eligible : [])} /></th>}<th>Name</th><th>Status</th><th>Last seen</th><th>Operating system</th><th>User</th><th>IP address</th><th>Tags</th></tr></thead>
         <tbody>{data.items.map(d => <tr key={d.id}>
-          {pending.length > 0 && <td><input type="checkbox" aria-label={`Select ${d.hostname}`} checked={picked.includes(d.id)}
+          {eligible.length > 0 && <td><input type="checkbox" disabled={!eligible.includes(d.id)} aria-label={`Select ${d.hostname}`} checked={picked.includes(d.id)}
             onChange={e => setChosen(e.target.checked ? [...picked, d.id] : picked.filter(x => x !== d.id))} /></td>}
           <td><Link to={`/devices/${d.id}`}>{d.hostname}</Link>{d.duplicate && <span className="tag warn" title="Another device has the same hardware ID">Possible duplicate</span>}</td>
           <td><Status status={d.status} online={d.online} /></td><td title={when(d.lastSeenAt)}>{ago(d.lastSeenAt)}</td>
           <td>{d.osName} {d.osVersion}</td><td>{d.loggedOnUser}</td><td>{d.lastIp}</td><td><Tags tags={d.tags} /></td></tr>)}</tbody>
       </table></div>)}
-    {pages > 1 && <div className="pager"><button disabled={page <= 1} onClick={() => update({ page: String(page - 1) })}>Previous</button>
-      <span>Page {page} of {pages}</span><button disabled={page >= pages} onClick={() => update({ page: String(page + 1) })}>Next</button></div>}
+    {data && <Pager page={page} total={data.total} size={data.pageSize} go={p => update({ page: String(p) })} />}
   </>;
 }
 
-const tabs = ["Overview", "Software", "Patches"] as const;
+const tabs = ["Overview", "Software", "Patches", "Actions"] as const;
 
 export function DeviceDetailPage({ role }: { role: Role }) {
   const { id } = useParams();
@@ -79,6 +83,7 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     <PageHead title={d.hostname} note={<><Status status={d.status} online={d.online} /> Last seen {ago(d.lastSeenAt).toLowerCase()}</>}>
       {operator && d.status === "Pending" && <button className="primary" onClick={() =>
         api(`/devices/${id}/approve`, "POST").then(reload, (e: Error) => setActionError(e.message))}>Approve</button>}
+      {operator && d.status === "Active" && <button onClick={() => navigate("/actions/new", { state: { deviceIds: [d.id] } })}>New action</button>}
       {operator && <button onClick={() => setDialog("tags")}>Edit tags</button>}
       {admin && d.status !== "Revoked" && <button onClick={() => setDialog("revoke")}>Revoke</button>}
       {admin && <button onClick={() => setDialog("delete")}>Delete</button>}
@@ -112,6 +117,7 @@ export function DeviceDetailPage({ role }: { role: Role }) {
         <tbody>{software.map((s, i) => <tr key={i}><td>{s.name}</td><td>{s.version}</td><td>{s.publisher}</td></tr>)}</tbody></table></div></>}
     {tab === "Patches" && <div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>Installed</th></tr></thead>
       <tbody>{d.inventory?.patches.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.description}</td><td>{p.installedOn}</td></tr>)}</tbody></table></div>}
+    {tab === "Actions" && <DeviceActions id={d.id} operator={operator} />}
 
     {dialog === "tags" && <Dialog title="Edit tags" close={() => setDialog(undefined)}><Form label="Save tags" cancel={() => setDialog(undefined)} submit={async f => {
       await api(`/devices/${id}/tags`, "PUT", { tags: String(f.get("tags")).split(",") }); finish();

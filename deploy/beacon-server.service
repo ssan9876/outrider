@@ -1,5 +1,5 @@
 [Unit]
-Description=Beacon management server
+Description=Outrider management server
 After=network-online.target postgresql.service
 Wants=network-online.target
 

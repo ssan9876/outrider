@@ -14,7 +14,7 @@ public sealed class ServerClient : IDisposable
     private readonly HttpClient _http;
     private readonly X509Certificate2 _ca;
 
-    public ServerClient(string serverUrl, string caPem, X509Certificate2? clientCertificate)
+    public ServerClient(string serverUrl, string caPem, X509Certificate2? clientCertificate, TimeSpan? timeout = null)
     {
         var uri = new Uri(serverUrl);
         if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidOperationException("ServerUrl must start with https://");
@@ -23,7 +23,7 @@ public sealed class ServerClient : IDisposable
         handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, errors) => IsOurServer(cert, errors);
         if (clientCertificate is not null)
             handler.SslOptions.LocalCertificateSelectionCallback = (_, _, _, _, _) => clientCertificate;
-        _http = new HttpClient(handler) { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(60) };
+        _http = new HttpClient(handler) { BaseAddress = uri, Timeout = timeout ?? TimeSpan.FromSeconds(60) };
     }
 
     /// <summary>Trusts only our own CA. Certificates trusted by Windows in general are not enough.</summary>

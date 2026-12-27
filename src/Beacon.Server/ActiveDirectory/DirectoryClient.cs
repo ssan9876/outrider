@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using Beacon.Server.Data;
 using Novell.Directory.Ldap;
 using Novell.Directory.Ldap.Controls;
@@ -19,7 +20,7 @@ public sealed class DirectoryCredentialException(string message, bool passwordEx
     public bool PasswordExpired => passwordExpired;
 }
 
-/// <summary>What Beacon needs to reach and recognize one domain controller.</summary>
+/// <summary>What Outrider needs to reach and recognize one domain controller.</summary>
 public sealed record DirectoryEndpoint(string Server, string CertificateThumbprint, string CertificateName, string? TrustedCaPem)
 {
     public static DirectoryEndpoint From(DirectorySettings s) => new(s.Server, s.CertificateThumbprint, s.CertificateName, s.TrustedCaPem);
@@ -101,12 +102,28 @@ public sealed class DirectoryClient : IDisposable
 
     private static DirectoryCredentialException Refused(LdapException e)
     {
-        // Active Directory puts the real reason in a hexadecimal code. It reveals "expired" only when the password was right.
-        var detail = e.LdapErrorMessage ?? "";
-        bool Has(string code) => detail.Contains($"data {code}", StringComparison.OrdinalIgnoreCase);
-        return Has("532") || Has("773") ? new("This account's password has expired or must be changed.", true, e)
-            : new(Has("775") ? "This account is locked." : Has("533") ? "This account is disabled." : Has("701") ? "This account has expired."
-                : "The account name or password is not correct.", false, e);
+        var (message, expired) = RefusalReason(e.LdapErrorMessage);
+        return new(message, expired, e);
+    }
+
+    /// <summary>
+    /// Active Directory puts the real reason in a hexadecimal code. Apart from "locked", it gives a special reason only when the
+    /// password was right.
+    /// </summary>
+    public static (string Message, bool PasswordExpired) RefusalReason(string? detail)
+    {
+        var code = Regex.Match(detail ?? "", @"\bdata ([0-9a-f]+)", RegexOptions.IgnoreCase).Groups[1].Value.ToLowerInvariant();
+        return code switch
+        {
+            "" or "52e" or "525" => ("The account name or password is not correct.", false),
+            "532" or "773" => ("This account's password has expired or must be changed.", true),
+            "530" => ("This account may not sign in at this time of day.", false),
+            "531" => ("This account may not sign in from this computer.", false),
+            "533" => ("This account is disabled.", false),
+            "701" => ("This account has expired.", false),
+            "775" => ("This account is locked.", false),
+            _ => ($"The domain refused this account (code {code}).", false),
+        };
     }
 
     /// <summary>The certificate a server presents. Nothing is sent to it, because it is not trusted yet.</summary>
@@ -129,7 +146,7 @@ public sealed class DirectoryClient : IDisposable
         }
         catch (SocketException e) when (e.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain)
         {
-            throw new DirectoryException($"The Beacon server cannot find {server}. Check the name, or enter the domain controller's IP address.", e);
+            throw new DirectoryException($"The Outrider server cannot find {server}. Check the name, or enter the domain controller's IP address.", e);
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException && !cancel.IsCancellationRequested)
         {

@@ -139,6 +139,80 @@ public sealed class DirectoryComputer
     public List<string> Groups { get; set; } = [];
 }
 
+/// <summary>A saved selection of devices: either chosen one by one, or everything that matches all rules.</summary>
+public sealed class DeviceGroup
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public required string Name { get; set; }
+    public string? Description { get; set; }
+    public List<Guid> DeviceIds { get; set; } = [];
+    /// <summary>JSON list of rules, or null for a group of chosen devices.</summary>
+    public string? RulesJson { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
+public enum JobKind { Question, Action }
+
+/// <summary>A PowerShell script an administrator saved: a sensor for questions, or a script for actions.</summary>
+public sealed class SavedScript
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public JobKind Kind { get; set; }
+    public required string Name { get; set; }
+    public string Description { get; set; } = "";
+    public required string Body { get; set; }
+    public int TimeoutSeconds { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
+/// <summary>A question or action. Its devices are fixed when it starts, so later changes to a group do not widen it.</summary>
+public sealed class Job
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public JobKind Kind { get; set; }
+    public required string Name { get; set; }
+    public required string Script { get; set; }
+    public int TimeoutSeconds { get; set; }
+    public required string TargetText { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public DateTimeOffset ExpiresAt { get; set; }
+    /// <summary>At most this many devices run it at the same time.</summary>
+    public int? MaxConcurrent { get; set; }
+    /// <summary>The job stops itself once this many devices have failed.</summary>
+    public int? StopAfterFailures { get; set; }
+    /// <summary>Set when the job was cancelled or stopped itself.</summary>
+    public DateTimeOffset? EndedAt { get; set; }
+    public string? EndReason { get; set; }
+    /// <summary>The certificate that signed the orders. Kept here because it may be replaced while the job waits.</summary>
+    public required string SignerPem { get; set; }
+}
+
+/// <summary>
+/// Waiting: not delivered. Sent: delivered, not confirmed. Running: confirmed by the device. NoResult: the device went silent.
+/// </summary>
+public enum JobDeviceStatus { Waiting, Sent, Running, Succeeded, Failed, NoResult, Expired, Cancelled }
+
+public sealed class JobDevice
+{
+    public Guid JobId { get; set; }
+    public Guid DeviceId { get; set; }
+    /// <summary>Kept so that history stays readable after a device is deleted.</summary>
+    public required string Hostname { get; set; }
+    public JobDeviceStatus Status { get; set; }
+    /// <summary>Made when the job was created, so someone who can only change the database cannot forge an order.</summary>
+    public required string Signature { get; set; }
+    public DateTimeOffset? SentAt { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+    public int? ExitCode { get; set; }
+    public string? Output { get; set; }
+    public bool Truncated { get; set; }
+    public string? Error { get; set; }
+    public long? DurationMs { get; set; }
+}
+
 public sealed class AuditEntry
 {
     public long Id { get; set; }

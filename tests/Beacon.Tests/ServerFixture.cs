@@ -99,6 +99,7 @@ public sealed class TestDevice(AgentConfig config, Guid id, X509Certificate2 cer
 {
     public Guid Id => id;
     public AgentConfig Config => config;
+    public string CertificatePem => certificate.ExportCertificatePem();
     public ServerClient Client { get; } = new(config.ServerUrl, config.ServerCaPem, certificate);
 
     public Task<CheckInResponse> CheckIn(string hostname = "PC", string? hash = null, string? domain = null) =>
