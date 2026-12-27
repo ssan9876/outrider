@@ -50,6 +50,7 @@ The browser warns about the certificate because the server creates its own.
 1. In the console, open **Enrollment**, choose **Create install package** and extract the zip.
 2. Run `install.cmd` as administrator, by hand or as a late step in an imaging tool. It is silent; exit code 0 or 3010 means success.
    To put the agent inside an image, run `install.cmd /image` on the reference PC instead. PCs deployed from it enroll themselves.
+   Keep the MSI file name: Windows refuses to reinstall the same version from a renamed file (error 1603).
 3. Approve the devices if the package requires it. **Devices > Pending** can approve many at once.
 
 If a re-imaged PC shows up twice, open the newer record and choose **Merge records** to keep its history.

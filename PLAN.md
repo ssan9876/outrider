@@ -4,10 +4,11 @@ Status 2026-12-27: phases 1 to 4 are built. The product is called **Outrider**; 
 
 - **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
   install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
-- **Phase 3** passes against a Samba AD domain. On a real Windows domain, connecting and syncing work; signing in is not confirmed yet.
+- **Phase 3** passes against a Samba AD domain. On a real Windows domain, connecting, syncing, signing in as an administrator, and automatic approval of a
+  domain-joined PC work, and a PC whose name is already in use waits for a person.
 - **Phase 4** was tested with the x64 agent on Windows Server 2025 (every built-in question and action, time limits, large output, restarts,
   offline delivery) and with 1,000 simulated devices, which all answered one question in 4 seconds.
-- **Not tested yet:** the agent on Windows 11, the Arm64 agent, server versions after 0.1.0 on Windows, and automatic approval with a domain-joined PC.
+- **Not tested yet:** the agent on Windows 11, the Arm64 agent, and server versions after 0.1.0 on Windows.
 - **Left for phase 8:** MFA, roles limited to device groups, second-admin approval, deleting old results, and stopping a script that is already running.
 
 ## 1. Decisions
