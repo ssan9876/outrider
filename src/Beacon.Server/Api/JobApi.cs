@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Beacon.Contracts;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +9,8 @@ namespace Beacon.Server.Api;
 
 public sealed record GroupRequest(string Name, string? Description, List<Guid>? DeviceIds, List<GroupRule>? Rules);
 public sealed record ScriptRequest(JobKind Kind, string Name, string? Description, string Body, int TimeoutSeconds);
-public sealed record PreviewRequest(TargetSpec Target);
+/// <param name="Software">Installing software needs a newer agent than running a script.</param>
+public sealed record PreviewRequest(TargetSpec Target, bool Software = false);
 /// <summary>
 /// The script is a saved one (ScriptId), a built-in one (BuiltIn), or typed (Script, administrators only). ExpectedDevices is the
 /// number the person saw and confirmed; if the target has changed since then, nothing starts.
@@ -98,14 +100,12 @@ public static class JobApi
         var found = await devices!.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.AgentVersion, online = d.LastSeenAt > cutoff }).ToListAsync();
         return Results.Ok(new
         {
-            text, count = found.Count, online = found.Count(d => d.online), outdated = found.Count(d => !CanRun(d.AgentVersion)),
+            text, count = found.Count, online = found.Count(d => d.online), outdated = found.Count(d => !JobService.AgentIs(d.AgentVersion, request.Software ? JobService.SoftwareAgent : MinimumAgent)),
             sample = found.Take(10).Select(d => d.Hostname),
             // Lets the console show the names behind a list of ids.
             devices = request.Target.DeviceIds is null ? null : found.Select(d => new { d.Id, d.Hostname }),
         });
     }
-
-    private static bool CanRun(string agent) => Version.TryParse(agent.Split('-', '+')[0], out var version) && version >= MinimumAgent;
 
     // ---- Scripts ----
 
@@ -120,7 +120,7 @@ public static class JobApi
 
     private static async Task<IResult> SaveScript(Guid? id, ScriptRequest request, BeaconDb db, HttpContext http)
     {
-        if (!Enum.IsDefined(request.Kind)) return AdminApi.Problem("Unknown kind.");
+        if (request.Kind is not (JobKind.Question or JobKind.Action)) return AdminApi.Problem("Unknown kind.");
         if (AgentApi.Clean(request.Name, 100) is not { } name) return AdminApi.Problem("Enter a name.");
         if (CheckScript(request.Kind, request.Body, request.TimeoutSeconds) is { } problem) return AdminApi.Problem(problem);
         if (BuiltIn.All.Any(b => b.Kind == request.Kind && b.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
@@ -158,7 +158,7 @@ public static class JobApi
 
     private static async Task<IResult> Start(StartRequest request, BeaconDb db, JobService jobs, HttpContext http)
     {
-        if (!Enum.IsDefined(request.Kind)) return AdminApi.Problem("Unknown kind.");
+        if (request.Kind is not (JobKind.Question or JobKind.Action)) return AdminApi.Problem("Unknown kind.");
         string name, body;
         int timeout;
         if (request.ScriptId is { } scriptId)
@@ -204,26 +204,26 @@ public static class JobApi
     private static async Task<IResult> Cancel(Guid id, BeaconDb db, JobService jobs, HttpContext http)
     {
         if (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id) is not { } job) return Results.NotFound();
-        return await jobs.EndAsync(db, job, http.Actor(), $"Cancelled by {http.Actor()}", job.Kind == JobKind.Question ? "question.cancelled" : "action.cancelled", http.ClientIp())
+        return await jobs.EndAsync(db, job, http.Actor(), $"Cancelled by {http.Actor()}", job.Kind switch { JobKind.Question => "question.cancelled", JobKind.Action => "action.cancelled", _ => "deployment.cancelled" }, http.ClientIp())
             ? Results.NoContent() : AdminApi.Problem("It has already ended.", 409);
     }
 
     // ---- Reading ----
 
-    private static async Task<IResult> ListJobs(BeaconDb db, JobKind kind, int page = 1)
+    private static async Task<IResult> ListJobs(BeaconDb db, JobKind kind, Guid? packageId, int page = 1)
     {
         const int size = 25;
-        var query = db.Jobs.AsNoTracking().Where(j => j.Kind == kind);
+        var query = db.Jobs.AsNoTracking().Where(j => j.Kind == kind && (packageId == null || j.PackageId == packageId));
         var total = await query.CountAsync();
         var items = await query.OrderByDescending(j => j.CreatedAt).ThenBy(j => j.Id).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)
-            .Select(j => new { j.Id, j.Name, j.TargetText, j.CreatedAt, j.CreatedBy, j.ExpiresAt, j.EndedAt, j.EndReason }).ToListAsync();
+            .Select(j => new { j.Id, j.Name, j.TargetText, j.CreatedAt, j.CreatedBy, j.StartsAt, j.ExpiresAt, j.EndedAt, j.EndReason, ongoing = j.TargetJson != null }).ToListAsync();
         var ids = items.Select(i => i.Id).ToList();
         var counts = (await db.JobDevices.Where(t => ids.Contains(t.JobId)).GroupBy(t => new { t.JobId, t.Status })
             .Select(g => new { g.Key.JobId, g.Key.Status, Count = g.Count() }).ToListAsync()).ToLookup(c => c.JobId);
         return Results.Ok(new
         {
             total, page, pageSize = size,
-            items = items.Select(i => new { i.Id, i.Name, i.TargetText, i.CreatedAt, i.CreatedBy, i.ExpiresAt, i.EndedAt, i.EndReason, counts = counts[i.Id].ToDictionary(c => c.Status, c => c.Count) }),
+            items = items.Select(i => new { i.Id, i.Name, i.TargetText, i.CreatedAt, i.CreatedBy, i.StartsAt, i.ExpiresAt, i.EndedAt, i.EndReason, i.ongoing, counts = counts[i.Id].ToDictionary(c => c.Status, c => c.Count) }),
         });
     }
 
@@ -231,10 +231,14 @@ public static class JobApi
     {
         if (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id) is not { } j) return Results.NotFound();
         var counts = await db.JobDevices.Where(t => t.JobId == id).GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
+        var software = j.Software is null ? null : SoftwareOrder.Parse(j.Software);
         return Results.Ok(new
         {
             j.Id, j.Kind, j.Name, script = CanOperate(http) ? j.Script : null, j.TimeoutSeconds, j.TargetText, j.CreatedAt, j.CreatedBy, j.ExpiresAt,
             j.MaxConcurrent, j.StopAfterFailures, j.EndedAt, j.EndReason, counts,
+            j.PackageId, j.StartsAt, ongoing = j.TargetJson != null, j.Retries, j.RetryMinutes,
+            // A command can contain a license key.
+            software = software is null ? null : new { software.Uninstall, software.FileName, software.FileSize, command = CanOperate(http) ? software.Command : null },
         });
     }
 
@@ -271,7 +275,7 @@ public static class JobApi
             // The ids of all matches, so that a new action can be aimed at them, for example at everything that failed.
             deviceIds = await query.Select(t => t.DeviceId).ToListAsync(),
             items = await query.OrderBy(t => t.Hostname).ThenBy(t => t.DeviceId).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)
-                .Select(t => new { t.DeviceId, t.Hostname, t.Status, t.SentAt, t.FinishedAt, t.ExitCode, t.Error, t.DurationMs, output = show ? t.Output!.Substring(0, 300) : null }).ToListAsync(),
+                .Select(t => new { t.DeviceId, t.Hostname, t.Status, t.SentAt, t.FinishedAt, t.ExitCode, t.Error, t.Note, t.RestartNeeded, t.Attempt, t.NotBefore, t.DurationMs, output = show ? t.Output!.Substring(0, 300) : null }).ToListAsync(),
         });
     }
 
@@ -280,7 +284,7 @@ public static class JobApi
         var question = await db.Jobs.AnyAsync(j => j.Id == id && j.Kind == JobKind.Question);
         if (!question && !CanOperate(http)) return Results.StatusCode(StatusCodes.Status403Forbidden); // A script may print anything it finds.
         return await db.JobDevices.AsNoTracking().Where(t => t.JobId == id && t.DeviceId == deviceId)
-            .Select(t => new { t.DeviceId, t.Hostname, t.Status, t.SentAt, t.FinishedAt, t.ExitCode, t.Error, t.DurationMs, t.Output, t.Truncated })
+            .Select(t => new { t.DeviceId, t.Hostname, t.Status, t.SentAt, t.FinishedAt, t.ExitCode, t.Error, t.Note, t.RestartNeeded, t.DurationMs, t.Output, t.Truncated })
             .SingleOrDefaultAsync() is { } row ? Results.Ok(row) : Results.NotFound();
     }
 
@@ -288,7 +292,7 @@ public static class JobApi
         (from t in db.JobDevices.AsNoTracking()
          where t.DeviceId == id
          join j in db.Jobs on t.JobId equals j.Id
-         where j.Kind == JobKind.Action
+         where j.Kind != JobKind.Question
          orderby j.CreatedAt descending
-         select new { jobId = j.Id, j.Name, j.CreatedAt, j.CreatedBy, t.Status, t.FinishedAt, t.ExitCode, t.Error }).Take(100).ToListAsync());
+         select new { jobId = j.Id, j.Kind, j.Name, j.CreatedAt, j.CreatedBy, t.Status, t.FinishedAt, t.ExitCode, t.Error, t.Note, t.RestartNeeded }).Take(100).ToListAsync());
 }

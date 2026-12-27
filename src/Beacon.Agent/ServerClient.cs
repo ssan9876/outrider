@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Security;
 using System.Security.Cryptography;
@@ -49,9 +50,19 @@ public sealed class ServerClient : IDisposable
     public async Task PostAsync<TRequest>(string path, TRequest body, CancellationToken cancel) =>
         (await SendAsync(path, body, cancel)).Dispose();
 
-    private async Task<HttpResponseMessage> SendAsync<TRequest>(string path, TRequest body, CancellationToken cancel)
+    /// <summary>Starts a download at a position. The client's time limit covers only the answer, not the body.</summary>
+    public async Task<HttpResponseMessage> GetAsync(string path, long from, CancellationToken cancel)
     {
-        var response = await _http.PostAsJsonAsync(path, body, cancel);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (from > 0) request.Headers.Range = new RangeHeaderValue(from, null);
+        return Check(path, await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel));
+    }
+
+    private async Task<HttpResponseMessage> SendAsync<TRequest>(string path, TRequest body, CancellationToken cancel) =>
+        Check(path, await _http.PostAsJsonAsync(path, body, cancel));
+
+    private static HttpResponseMessage Check(string path, HttpResponseMessage response)
+    {
         if (response.IsSuccessStatusCode) return response;
         using (response)
         {

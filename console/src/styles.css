@@ -66,7 +66,7 @@ dl { margin: 0; } dl > div { display: grid; grid-template-columns: 140px minmax(
 .tabs button { border: 0; border-radius: 0; background: none; border-bottom: 2px solid transparent; color: var(--ink-2); } .tabs [aria-selected=true] { color: var(--ink); border-color: var(--accent); }
 
 .error { color: var(--danger-ink); } .notice { border: 1px solid var(--warning); border-radius: 6px; padding: 10px 14px; background: var(--surface); }
-.field { display: grid; gap: 4px; margin-bottom: 14px; } .field > span { font-weight: 500; } .field input, .field select, .field textarea { width: 100%; }
+.field { display: grid; align-content: start; gap: 4px; margin-bottom: 14px; } .field > span { font-weight: 500; } .field input, .field select, .field textarea { width: 100%; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .check { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; } .check input { min-height: 0; }
 fieldset { border: 0; padding: 0; margin: 0 0 14px; } legend { font-weight: 500; padding: 0; margin-bottom: 6px; } fieldset .check { margin-bottom: 6px; }
 .table-wrap input[type=checkbox] { min-height: 0; margin: 2px 0 0; }
@@ -86,6 +86,9 @@ button.tag { border: 0; min-height: 0; font-weight: 400; } .preview { margin-top
 .counts strong { font-size: 22px; font-weight: 600; line-height: 1.2; } .counts .status { margin: 0; font-weight: 400; } .counts [aria-pressed=true] { border-color: var(--accent); background: var(--wash); }
 .wrap { overflow-wrap: anywhere; min-width: 160px; } .row-actions { white-space: nowrap; text-align: right !important; } .tick { width: 1%; }
 .count-bar { display: flex; align-items: center; gap: 8px; min-width: 200px; } .output { max-width: 460px; overflow-wrap: anywhere; } .output code { white-space: pre-wrap; } .filters { align-items: center; }
+
+.file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .file label { position: relative; } .file input { position: absolute; inset: 0; opacity: 0; width: 100%; min-height: 0; cursor: pointer; font-size: 0; } .file .wrap { min-width: 0; } .file label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mono { font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace !important; } .table-wrap td .button.quiet { min-height: 0; padding: 0 6px; }
 
 @media (max-width: 760px) {
   .shell { display: block; } .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }

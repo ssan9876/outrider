@@ -16,6 +16,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private DateTime _certificateExpires;
     private InventoryReport? _inventory;
     private DateTimeOffset _inventoryAt;
+    private volatile bool _inventoryStale;
     private Task _jobs = Task.CompletedTask;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -57,7 +58,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private async Task StartJobs(CancellationToken stop)
     {
         // The server holds a request open for 90 seconds, so this connection needs more patience.
-        try { await new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), log).RunAsync(stop); }
+        try { await new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), log, () => _inventoryStale = true).RunAsync(stop); }
         catch (Exception e) when (!stop.IsCancellationRequested) { log.LogError("The job runner stopped and will start again: {Message}", e.Message); }
         catch (OperationCanceledException) { }
     }
@@ -112,8 +113,9 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
             client = _client = Connect(config);
         }
 
-        if (_inventory is null || DateTimeOffset.UtcNow - _inventoryAt > InventoryAge)
+        if (_inventory is null || _inventoryStale || DateTimeOffset.UtcNow - _inventoryAt > InventoryAge)
         {
+            _inventoryStale = false;
             _inventory = InventoryCollector.Collect();
             _inventoryAt = DateTimeOffset.UtcNow;
         }

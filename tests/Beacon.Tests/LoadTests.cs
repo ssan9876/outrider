@@ -95,6 +95,43 @@ public sealed class LoadTests(ServerFixture server, ITestOutputHelper output) : 
         var answers = await server.Admin.GetFromJsonAsync<JsonElement>($"/api/jobs/{job}/answers");
         Assert.Equal(7, answers.GetProperty("total").GetInt32());
         Assert.Equal(Devices, answers.GetProperty("items").EnumerateArray().Sum(a => a.GetProperty("count").GetInt32()));
+
+        // Every device installs the same software: it asks for work until its turn comes, downloads, and reports.
+        await Db(db => db.Devices.ExecuteUpdateAsync(u => u.SetProperty(d => d.AgentVersion, "0.5.0")));
+        using var uploaded = await server.Admin.PostAsync("/api/software/files", new ByteArrayContent(RandomNumberGenerator.GetBytes(2_000_000)));
+        var sha256 = (await uploaded.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sha256").GetString();
+        using var package = await server.Admin.PostAsJsonAsync("/api/software", new { name = "Load", fileName = "a.msi", sha256, installCommand = "a", timeoutMinutes = 10 });
+        var packageId = (await package.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        clock.Restart();
+        using var deployed = await server.Admin.PostAsJsonAsync("/api/deployments", new { packageId, target = new { all = true }, expectedDevices = Devices, expiresMinutes = 60, maxConcurrent = 50, retries = 0 });
+        Assert.True(deployed.IsSuccessStatusCode, await deployed.Content.ReadAsStringAsync());
+        var deployment = (await deployed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        int installing = 0, most = 0, busy = 0;
+        await Measure("Install, 2 MB, 50 at a time", Devices, Devices, async i =>
+        {
+            List<JobOrder> orders;
+            do
+            {
+                using var work = await devices[i].PostAsJsonAsync("/agent/work", new { });
+                work.EnsureSuccessStatusCode();
+                orders = (await work.Content.ReadFromJsonAsync<WorkResponse>())!.Jobs;
+            } while (orders.Count == 0);
+            var now = Interlocked.Increment(ref installing);
+            lock (devices) most = Math.Max(most, now);
+            (await devices[i].PostAsJsonAsync($"/agent/jobs/{deployment}/started", new { })).EnsureSuccessStatusCode();
+            while (true)
+            {
+                using var file = await devices[i].GetAsync($"/agent/jobs/{deployment}/file");
+                if (file.StatusCode == HttpStatusCode.ServiceUnavailable) { Interlocked.Increment(ref busy); await Task.Delay(200); continue; }
+                Assert.Equal(2_000_000, (await file.Content.ReadAsByteArrayAsync()).Length);
+                break;
+            }
+            Interlocked.Decrement(ref installing);
+            (await devices[i].PostAsJsonAsync($"/agent/jobs/{deployment}/result", new JobResult(0, "", false, null, 100, Succeeded: true))).EnsureSuccessStatusCode();
+        });
+        output.WriteLine($"Most devices installing at once: {most}. Told to wait for a download: {busy} times");
+        Assert.True(most <= 50);
+        Assert.Equal(Devices, await Db(db => db.JobDevices.CountAsync(t => t.JobId == deployment && t.Status == JobDeviceStatus.Succeeded)));
         foreach (var device in devices) device.Dispose();
     }
 

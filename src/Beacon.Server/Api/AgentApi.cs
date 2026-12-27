@@ -5,6 +5,7 @@ using Beacon.Contracts;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
 using Beacon.Server.Security;
+using Beacon.Server.Software;
 using Microsoft.EntityFrameworkCore;
 
 namespace Beacon.Server.Api;
@@ -21,7 +22,9 @@ public static class AgentApi
         app.MapPost("/agent/renew", Renew);
         app.MapPost("/agent/work", Work);
         app.MapPost("/agent/jobs/{id:guid}/started", JobStarted);
+        app.MapPost("/agent/jobs/{id:guid}/progress", JobProgress);
         app.MapPost("/agent/jobs/{id:guid}/result", JobFinished);
+        app.MapGet("/agent/jobs/{id:guid}/file", JobFile);
     }
 
     private static async Task<IResult> Enroll(EnrollRequest request, BeaconDb db, CertificateAuthority ca, HttpContext http)
@@ -178,10 +181,36 @@ public static class AgentApi
         return await jobs.StartedAsync(db, id, device.Id) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status409Conflict);
     }
 
-    private static async Task<IResult> JobFinished(Guid id, JobResult result, BeaconDb db, JobService jobs, HttpContext http)
+    private static async Task<IResult> JobFinished(Guid id, JobResult result, BeaconDb db, JobService jobs, HttpContext http, int attempt = 1)
     {
         if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
-        return await jobs.FinishedAsync(db, id, device.Id, result) ? Results.NoContent() : Results.NotFound();
+        return await jobs.FinishedAsync(db, id, device.Id, result, attempt) ? Results.NoContent() : Results.NotFound();
+    }
+
+    private static async Task<IResult> JobProgress(Guid id, ProgressReport progress, BeaconDb db, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return await JobService.ProgressAsync(db, id, device.Id, progress) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status409Conflict);
+    }
+
+    /// <summary>
+    /// The installer of a deployment, only for devices that are carrying it out. 503 means that other devices are downloading.
+    /// The agent can ask for the rest of a file, so an interrupted download continues where it stopped.
+    /// </summary>
+    private static async Task<IResult> JobFile(Guid id, BeaconDb db, SoftwareFiles files, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var deviceId = device.Id;
+        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id && j.Software != null && db.JobDevices.Any(t => t.JobId == id && t.DeviceId == deviceId
+            && (t.Status == JobDeviceStatus.Sent || t.Status == JobDeviceStatus.Running || t.Status == JobDeviceStatus.NoResult)));
+        if (job is null || SoftwareOrder.Parse(job.Software!).Sha256 is not { } hash || !files.Exists(hash)) return Results.NotFound();
+        if (job.EndedAt is not null) return Results.StatusCode(StatusCodes.Status409Conflict);
+        if (files.OpenForDevice(hash) is not { } stream)
+        {
+            http.Response.Headers.RetryAfter = "20";
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        return Results.Stream(stream, "application/octet-stream", enableRangeProcessing: true);
     }
 
     /// <summary>

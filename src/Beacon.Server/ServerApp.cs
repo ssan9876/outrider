@@ -6,6 +6,7 @@ using Beacon.Server.Api;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
 using Beacon.Server.Security;
+using Beacon.Server.Software;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
@@ -39,6 +40,7 @@ public static class ServerApp
         builder.Services.AddSingleton(options).AddSingleton(ca).AddSingleton<SetupToken>();
         builder.Services.AddSingleton<DirectoryService>().AddHostedService(s => s.GetRequiredService<DirectoryService>());
         builder.Services.AddSingleton<WorkSignal>().AddSingleton<JobService>().AddHostedService(s => s.GetRequiredService<JobService>());
+        builder.Services.AddSingleton<SoftwareFiles>().AddHostedService(s => s.GetRequiredService<SoftwareFiles>());
         // PostgreSQL allows 100 connections by default and so does Npgsql's pool, which leaves none spare when every
         // device checks in at once. With a smaller pool the extra requests queue for a moment instead of failing.
         var database = new NpgsqlConnectionStringBuilder(options.Database);

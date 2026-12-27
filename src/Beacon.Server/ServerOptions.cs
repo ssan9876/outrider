@@ -16,6 +16,11 @@ public sealed class ServerOptions
     public string ConsoleCertificatePath { get; set; } = "";
     public string ConsoleCertificatePassword { get; set; } = "";
 
+    /// <summary>Limits what all devices together download, so a deployment does not fill the network. 0 means no limit.</summary>
+    public int DownloadMegabitsPerSecond { get; set; }
+    /// <summary>Further devices wait their turn.</summary>
+    public int SimultaneousDownloads { get; set; } = 25;
+
     public string EffectiveHost => PublicHost.Length > 0 ? PublicHost : Environment.MachineName.ToLowerInvariant();
     public string AgentUrl =>
         new UriBuilder("https", EffectiveHost, AgentPort).Uri.GetLeftPart(UriPartial.Authority);
@@ -34,5 +39,7 @@ public sealed class ServerOptions
             throw new InvalidOperationException("Set Beacon:Database (or the Beacon__Database environment variable) to a PostgreSQL connection string.");
         if (CheckInSeconds is < 5 or > 3600)
             throw new InvalidOperationException("Beacon:CheckInSeconds must be between 5 and 3600.");
+        if (DownloadMegabitsPerSecond < 0 || SimultaneousDownloads < 1)
+            throw new InvalidOperationException("Beacon:DownloadMegabitsPerSecond cannot be negative and Beacon:SimultaneousDownloads must be at least 1.");
     }
 }

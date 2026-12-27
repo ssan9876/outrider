@@ -152,7 +152,29 @@ public sealed class DeviceGroup
     public string UpdatedBy { get; set; } = "";
 }
 
-public enum JobKind { Question, Action }
+public enum JobKind { Question, Action, Deployment }
+
+/// <summary>Something that can be installed or removed. Deployments copy what they need, so later changes do not affect them.</summary>
+public sealed class SoftwarePackage
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public required string Name { get; set; }
+    public string Version { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>Null when only a command runs.</summary>
+    public string? FileName { get; set; }
+    public long FileSize { get; set; }
+    /// <summary>Also the name of the stored file.</summary>
+    public string? Sha256 { get; set; }
+    public required string InstallCommand { get; set; }
+    public string? UninstallCommand { get; set; }
+    /// <summary>JSON, or null to trust the exit code alone.</summary>
+    public string? DetectionJson { get; set; }
+    public List<int> SuccessCodes { get; set; } = [];
+    public int TimeoutSeconds { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
 
 /// <summary>A PowerShell script an administrator saved: a sensor for questions, or a script for actions.</summary>
 public sealed class SavedScript
@@ -167,7 +189,10 @@ public sealed class SavedScript
     public string UpdatedBy { get; set; } = "";
 }
 
-/// <summary>A question or action. Its devices are fixed when it starts, so later changes to a group do not widen it.</summary>
+/// <summary>
+/// A question, an action or a software deployment. Its devices are fixed when it starts, so later changes to a group do not
+/// widen it. The exception is a deployment that was started for present and future devices (TargetJson).
+/// </summary>
 public sealed class Job
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
@@ -188,11 +213,24 @@ public sealed class Job
     public string? EndReason { get; set; }
     /// <summary>The certificate that signed the orders. Kept here because it may be replaced while the job waits.</summary>
     public required string SignerPem { get; set; }
+
+    // Deployments only.
+    public Guid? PackageId { get; set; }
+    /// <summary>The signed text sent to devices.</summary>
+    public string? Software { get; set; }
+    public DateTimeOffset? StartsAt { get; set; }
+    public int Retries { get; set; }
+    public int RetryMinutes { get; set; }
+    /// <summary>Set when devices that match later are added.</summary>
+    public string? TargetJson { get; set; }
+    /// <summary>A signature for no device. It proves that the content is unchanged before orders for further devices are signed.</summary>
+    public string? Seal { get; set; }
 }
 
 /// <summary>
 /// Waiting: not delivered. Sent: delivered, not confirmed. Running: confirmed by the device. NoResult: the device went silent.
 /// </summary>
+/// <remarks>A deployment that will be tried again goes back to Waiting with a higher attempt.</remarks>
 public enum JobDeviceStatus { Waiting, Sent, Running, Succeeded, Failed, NoResult, Expired, Cancelled }
 
 public sealed class JobDevice
@@ -204,6 +242,16 @@ public sealed class JobDevice
     public JobDeviceStatus Status { get; set; }
     /// <summary>Made when the job was created, so someone who can only change the database cannot forge an order.</summary>
     public required string Signature { get; set; }
+    /// <summary>Set when it differs from the job's.</summary>
+    public string? SignerPem { get; set; }
+    public int Attempt { get; set; } = 1;
+    /// <summary>When the next attempt may start.</summary>
+    public DateTimeOffset? NotBefore { get; set; }
+    /// <summary>The last sign of life while downloading or installing.</summary>
+    public DateTimeOffset? ActiveAt { get; set; }
+    /// <summary>What the device is doing, or how it ended.</summary>
+    public string? Note { get; set; }
+    public bool RestartNeeded { get; set; }
     public DateTimeOffset? SentAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
     public int? ExitCode { get; set; }

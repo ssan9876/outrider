@@ -55,6 +55,7 @@ public static class AdminApi
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
+        SoftwareApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         JobApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         admin.MapGet("/enrollment-keys", ListKeys);
         admin.MapPost("/enrollment-keys", CreateKey);
@@ -192,6 +193,8 @@ public static class AdminApi
             missingAgents = await DirectoryApi.MissingCount(db),
             failedActions = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Action)),
+            failedInstalls = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
+                && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Deployment)),
             lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
             operatingSystems = await active.GroupBy(d => d.OsName ?? "Unknown")
                 .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
@@ -308,6 +311,9 @@ public static class AdminApi
         older.LoggedOnUser = newer.LoggedOnUser;
         older.Tags = CleanTags([.. older.Tags, .. newer.Tags]);
         older.Domain = newer.Domain;
+        // A re-imaged PC has lost its software, so deployments that also cover later devices start over on it.
+        var now = DateTimeOffset.UtcNow;
+        await db.JobDevices.Where(t => t.DeviceId == older.Id && db.Jobs.Any(j => j.Id == t.JobId && j.TargetJson != null && j.EndedAt == null && j.ExpiresAt > now)).ExecuteDeleteAsync();
         older.InventoryHash = null; // The next check-in sends the re-imaged PC's inventory.
         db.AddAudit(http.Actor(), "device.merged", older.Hostname, $"Re-imaged PC, previously {oldName}", http.ClientIp());
         await db.SaveChangesAsync();

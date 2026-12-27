@@ -80,7 +80,7 @@ public sealed class CertificateAuthority
         }
     }
 
-    /// <summary>The key that signs jobs, with its certificate. Replaced 60 days before expiry; no job may last longer than 30.</summary>
+    /// <summary>The key that signs jobs, with its certificate. Replaced 400 days before expiry; no job may last longer than a year.</summary>
     public (ECDsa Key, string CertificatePem) JobSigner()
     {
         lock (_gate)
@@ -91,10 +91,10 @@ public sealed class CertificateAuthority
             {
                 var pem = File.ReadAllText(certPath);
                 using var saved = X509Certificate2.CreateFromPem(pem, File.ReadAllText(keyPath));
-                if (saved.NotAfter > DateTime.Now.AddDays(60) && IsIssuedHere(saved, JobOrder.SignerUsage)) return (saved.GetECDsaPrivateKey()!, pem);
+                if (saved.NotAfter > DateTime.Now.AddDays(400) && IsIssuedHere(saved, JobOrder.SignerUsage)) return (saved.GetECDsaPrivateKey()!, pem);
             }
             var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            using var issued = Issue(new PublicKey(key), "CN=Beacon Jobs", JobOrder.SignerUsage, TimeSpan.FromDays(397), null);
+            using var issued = Issue(new PublicKey(key), "CN=Beacon Jobs", JobOrder.SignerUsage, TimeSpan.FromDays(3 * 365), null);
             WriteSecret(keyPath, key.ExportPkcs8PrivateKeyPem());
             File.WriteAllText(certPath, issued.ExportCertificatePem());
             return (key, issued.ExportCertificatePem());

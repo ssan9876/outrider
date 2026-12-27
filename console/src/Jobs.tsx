@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { ago, api, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Role, type Script, type Target } from "./api";
+import { ago, api, bytes, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Role, type Script, type Target } from "./api";
 import { devices, NewGroup, PreviewNote, TargetPicker, usePreview } from "./Targets";
 import { Dialog, ErrorNote, Field, Form, PageHead, Pager } from "./ui";
 
@@ -14,27 +14,38 @@ const JobStatus = ({ status, question = false }: { status: string; question?: bo
 
 const open = (counts: Record<string, number>) => (counts.Waiting ?? 0) + (counts.Sent ?? 0) + (counts.Running ?? 0);
 const total = (counts: Record<string, number>) => Object.values(counts).reduce((a, b) => a + b, 0);
-const progress = (j: JobSummary) => j.endedAt ? j.endReason ?? "Stopped" : open(j.counts) === 0 ? "Finished"
+const progress = (j: JobSummary): string => j.endedAt ? j.endReason ?? "Stopped" : scheduled(j) ? `Starts ${when(j.startsAt)}` : open(j.counts) === 0 ? (watching(j) ? "Watching for new devices" : "Finished")
   : Date.parse(j.expiresAt) < Date.now() ? "Waiting for last results" : "In progress";
-const base = (kind: JobKind) => kind === "Question" ? "/questions" : "/actions";
+const scheduled = (j: JobSummary) => !j.endedAt && !!j.startsAt && Date.parse(j.startsAt) > Date.now();
+const watching = (j: JobSummary) => !j.endedAt && j.ongoing && Date.parse(j.expiresAt) > Date.now();
+const base = (kind: JobKind) => kind === "Question" ? "/questions" : kind === "Action" ? "/actions" : "/deployments";
+const home = (kind: JobKind): [string, string] => kind === "Question" ? ["/questions", "Questions"] : kind === "Action" ? ["/actions", "Actions"] : ["/software?tab=deployments", "Deployments"];
+const Back = ({ kind }: { kind: JobKind }) => <Link className="back" to={home(kind)[0]}>{home(kind)[1]}</Link>;
 const duration = (ms: number) => ms < 1000 ? "Under 1 s" : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
 
 export function Jobs({ kind, role }: { kind: JobKind; role: Role }) {
-  const [params, setParams] = useSearchParams();
-  const page = Math.max(1, Number(params.get("page")) || 1);
-  const { data, error } = useApi<JobList>(`/jobs?kind=${kind}&page=${page}`, 10);
   const question = kind === "Question", operator = role !== "Viewer";
   return <>
     <PageHead title={question ? "Questions" : "Actions"} note={question ? "Ask devices something and see the answers arrive. Questions change nothing on a device."
       : "Run a script on chosen devices. Each device runs one action at a time."}>
       {operator && <Link className="button primary" to={`${base(kind)}/new`}>{question ? "Ask a question" : "New action"}</Link>}</PageHead>
+    <JobTable kind={kind} />
+  </>;
+}
+
+export function JobTable({ kind }: { kind: JobKind }) {
+  const [params, setParams] = useSearchParams();
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const question = kind === "Question";
+  const { data, error } = useApi<JobList>(`/jobs?kind=${kind}&page=${page}`, 10);
+  return <>
     <ErrorNote message={error} />
-    {data && (data.items.length === 0 ? <section className="panel empty"><p>{question ? "No questions asked yet." : "No actions started yet."}</p></section> :
+    {data && (data.items.length === 0 ? <section className="panel empty"><p>{question ? "No questions asked yet." : kind === "Action" ? "No actions started yet." : "Nothing deployed yet. Choose Deploy beside something in the library."}</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>For</th><th>State</th><th>{question ? "Answered" : "Succeeded"}</th><th>Failed</th><th>Started</th></tr></thead>
         <tbody>{data.items.map(j => <tr key={j.id}><td><Link to={`${base(kind)}/${j.id}`}>{j.name}</Link></td><td className="wrap">{j.targetText}</td><td className="wrap">{progress(j)}</td>
           <td>{(j.counts.Succeeded ?? 0).toLocaleString()} of {total(j.counts).toLocaleString()}</td>
           <td>{((j.counts.Failed ?? 0) + (j.counts.NoResult ?? 0)).toLocaleString()}</td><td title={when(j.createdAt)}>{ago(j.createdAt)} by {j.createdBy}</td></tr>)}</tbody></table></div>)}
-    {data && <Pager page={page} total={data.total} size={data.pageSize} go={p => setParams({ page: String(p) }, { replace: true })} />}
+    {data && <Pager page={page} total={data.total} size={data.pageSize} go={p => setParams(old => { old.set("page", String(p)); return old; }, { replace: true })} />}
   </>;
 }
 
@@ -105,41 +116,45 @@ function ScriptFields({ question, script }: { question: boolean; script?: Script
 
 export function JobPage({ kind, role }: { kind: JobKind; role: Role }) {
   const { id } = useParams();
-  const question = kind === "Question", operator = role !== "Viewer";
+  const question = kind === "Question", software = kind === "Deployment", operator = role !== "Viewer";
   const [live, setLive] = useState(true);
   const { data: job, error, reload } = useApi<Job>(`/jobs/${id}`, live ? 2 : 30);
   const [tab, setTab] = useState<"Answers" | "Devices">(question ? "Answers" : "Devices");
   const [status, setStatus] = useState("");
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => { if (job) setLive(open(job.counts) > 0); }, [job]);
-  if (!job) return <><Link className="back" to={base(kind)}>{question ? "Questions" : "Actions"}</Link><PageHead title={question ? "Question" : "Action"} /><ErrorNote message={error} /></>;
+  if (!job) return <><Back kind={kind} /><PageHead title={kind} /><ErrorNote message={error} /></>;
   const all = total(job.counts);
   return <>
-    <Link className="back" to={base(kind)}>{question ? "Questions" : "Actions"}</Link>
-    <PageHead title={job.name} note={<>{job.targetText}. Started {ago(job.createdAt).toLowerCase()} by {job.createdBy}. {progress(job)}{progress(job) === "In progress" && <>, open until {when(job.expiresAt)}</>}.</>}>
-      {operator && !job.endedAt && (job.counts.Waiting ?? 0) + (job.counts.Sent ?? 0) > 0 && <button onClick={() => setCancelling(true)}>Stop</button>}</PageHead>
+    <Back kind={kind} />
+    <PageHead title={job.name} note={<>{job.targetText}. {scheduled(job) ? "Created" : "Started"} {ago(job.createdAt).toLowerCase()} by {job.createdBy}. {progress(job)}{(progress(job) === "In progress" || watching(job)) && <>, open until {when(job.expiresAt)}</>}.</>}>
+      {operator && !job.endedAt && ((job.counts.Waiting ?? 0) + (job.counts.Sent ?? 0) > 0 || watching(job)) && <button onClick={() => setCancelling(true)}>Stop</button>}</PageHead>
     <ErrorNote message={error} />
     <div className="counts" role="group" aria-label="Results">{Object.keys(statuses).filter(s => job.counts[s]).map(s =>
       <button key={s} aria-pressed={tab === "Devices" && status === s} onClick={() => { setTab("Devices"); setStatus(status === s && tab === "Devices" ? "" : s); }}>
         <strong>{job.counts[s].toLocaleString()}</strong><JobStatus status={s} question={question} /></button>)}</div>
-    {(job.maxConcurrent || job.stopAfterFailures) && <p className="muted">{[job.maxConcurrent && `At most ${devices(job.maxConcurrent)} at the same time`,
-      job.stopAfterFailures && `Stops after ${devices(job.stopAfterFailures)} failed`].filter(Boolean).join(". ")}.</p>}
+    {(job.maxConcurrent || job.stopAfterFailures || job.ongoing || job.retries > 0) && <p className="muted">{[job.ongoing && "Also covers devices that match later", job.maxConcurrent && `At most ${devices(job.maxConcurrent)} at the same time`,
+      job.stopAfterFailures && `Stops after ${devices(job.stopAfterFailures)} failed`,
+      job.retries > 0 && `Up to ${job.retries} further ${job.retries === 1 ? "attempt" : "attempts"} after ${job.retryMinutes} minutes`].filter(Boolean).join(". ")}.</p>}
+    {job.software?.command && <details className="panel"><summary>Command (time limit {duration(job.timeoutSeconds * 1000)})</summary><pre>{job.software.command}</pre>{job.software.fileName && <p className="muted after">File: {job.software.fileName}, {bytes(job.software.fileSize)}</p>}</details>}
     {job.script && <details className="panel"><summary>Script (time limit {duration(job.timeoutSeconds * 1000)})</summary><pre>{job.script}</pre></details>}
     {question && <div className="tabs" role="tablist"><button role="tab" aria-selected={tab === "Answers"} onClick={() => setTab("Answers")}>Answers</button>
       <button role="tab" aria-selected={tab === "Devices"} onClick={() => { setTab("Devices"); setStatus(""); }}>Devices ({all.toLocaleString()})</button></div>}
     {tab === "Answers" ? <AnswerTable id={job.id} live={live} operator={operator} answered={job.counts.Succeeded ?? 0} />
       : <DeviceTable key={status} job={job} status={status} live={live} operator={operator} clear={() => setStatus("")} />}
-    {cancelling && <Dialog title={`Stop ${job.name}?`} close={() => setCancelling(false)}><p>Devices that have not started will not run it. Scripts that are already running will finish.</p>
+    {cancelling && <Dialog title={`Stop ${job.name}?`} close={() => setCancelling(false)}><p>{software ? "Devices that have not begun to install will not do so, even if they are downloading. Installations that are already running will finish."
+      : "Devices that have not started will not run it. Scripts that are already running will finish."}</p>
       <Form label="Stop" cancel={() => setCancelling(false)} submit={async () => { await api(`/jobs/${job.id}/cancel`, "POST"); setCancelling(false); reload(); }}>{null}</Form></Dialog>}
   </>;
 }
 
 /** Turns a set of devices into the target of something new. */
-function UseDevices({ ids }: { ids: string[] }) {
+function UseDevices({ ids, job }: { ids: string[]; job?: Job }) {
   const navigate = useNavigate();
   const [grouping, setGrouping] = useState(false);
   const [saved, setSaved] = useState(false);
-  return <><button className="primary" disabled={!ids.length} onClick={() => navigate("/actions/new", { state: { deviceIds: ids } })}>{ids.length ? `New action on ${devices(ids.length)}` : "New action"}</button>
+  return <>{job?.packageId && <button disabled={!ids.length} onClick={() => navigate(`/software/${job.packageId}/deploy${job.software?.uninstall ? "?uninstall=1" : ""}`, { state: { deviceIds: ids } })}>Deploy again</button>}
+    <button className={job?.packageId ? undefined : "primary"} disabled={!ids.length} onClick={() => navigate("/actions/new", { state: { deviceIds: ids } })}>{ids.length ? `New action on ${devices(ids.length)}` : "New action"}</button>
     <button disabled={!ids.length} onClick={() => setGrouping(true)}>Save as group</button>{saved && <span role="status">Group saved.</span>}
     {grouping && <NewGroup deviceIds={ids} close={ok => { setGrouping(false); setSaved(ok); }} />}</>;
 }
@@ -170,7 +185,7 @@ function AnswerTable({ id, live, operator, answered }: { id: string; live: boole
 }
 
 function DeviceTable({ job, status, live, operator, clear }: { job: Job; status: string; live: boolean; operator: boolean; clear: () => void }) {
-  const question = job.kind === "Question";
+  const question = job.kind === "Question", software = job.kind === "Deployment";
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState("");
   const [page, setPage] = useState(1);
@@ -180,12 +195,12 @@ function DeviceTable({ job, status, live, operator, clear }: { job: Job; status:
   return <>
     <div className="filters"><input type="search" aria-label="Search devices" placeholder="Device name" value={search} onChange={e => setSearch(e.target.value)} />
       {status && <button onClick={clear}>Show all statuses</button>}
-      {operator && <UseDevices ids={data?.deviceIds ?? []} />}</div>
+      {operator && <UseDevices ids={data?.deviceIds ?? []} job={job} />}</div>
     <ErrorNote message={error} />
     {data && (data.items.length === 0 ? <section className="panel empty"><p>No devices match.</p></section> :
-      <div className="table-wrap"><table><thead><tr><th>Device</th><th>Status</th><th>{question ? "Answer" : "Output"}</th><th>Exit code</th><th>Took</th><th>Finished</th></tr></thead>
+      <div className="table-wrap"><table><thead><tr><th>Device</th><th>Status</th><th>{question ? "Answer" : software ? "Result" : "Output"}</th><th>Exit code</th><th>Took</th><th>Finished</th></tr></thead>
         <tbody>{data.items.map(d => <tr key={d.deviceId}><td><Link to={`/devices/${d.deviceId}`}>{d.hostname}</Link></td><td><JobStatus status={d.status} question={question} /></td>
-          <td className="output">{d.error && <div>{d.error}</div>}{d.output && <code>{d.output.trim().slice(0, 200)}</code>}
+          <td className="output">{d.note && <div>{d.note}{d.status === "Waiting" && d.notBefore && ` Next: ${when(d.notBefore)}.`}{d.restartNeeded && ". Restart needed"}</div>}{d.error && <div>{d.error}</div>}{!software && d.output && <code>{d.output.trim().slice(0, 200)}</code>}
             {(question || operator) && d.finishedAt && <button className="quiet" onClick={() => setShown(d.deviceId)}>Details</button>}</td>
           <td>{d.exitCode}</td><td>{d.durationMs != null && duration(d.durationMs)}</td><td title={when(d.finishedAt)}>{d.finishedAt && ago(d.finishedAt)}</td></tr>)}</tbody></table></div>)}
     {data && <Pager page={page} total={data.total} size={data.pageSize} go={setPage} />}
@@ -197,7 +212,7 @@ function ResultDialog({ job, device, question = false, close }: { job: string; d
   const { data: r, error } = useApi<JobResultRow>(`/jobs/${job}/devices/${device}`);
   return <Dialog wide title={r?.hostname ?? "Result"} close={close}>
     <ErrorNote message={error} />
-    {r && <><p><JobStatus status={r.status} question={question} />{r.exitCode != null && ` Exit code ${r.exitCode}.`}{r.durationMs != null && ` Took ${duration(r.durationMs).toLowerCase()}.`} {r.finishedAt && when(r.finishedAt)}</p>
+    {r && <><p><JobStatus status={r.status} question={question} />{r.note && ` ${r.note}.`}{r.restartNeeded && " Restart needed."}{r.exitCode != null && ` Exit code ${r.exitCode}.`}{r.durationMs != null && ` Took ${duration(r.durationMs).toLowerCase()}.`} {r.finishedAt && when(r.finishedAt)}</p>
       {r.error && <p>{r.error}</p>}{r.output?.trim() ? <pre>{r.output}</pre> : <p className="muted">It printed nothing.</p>}
       {r.truncated && <p className="muted">The output was longer. Only the first part is kept.</p>}</>}
     <div className="form-actions"><button onClick={close}>Close</button></div></Dialog>;
@@ -205,13 +220,13 @@ function ResultDialog({ job, device, question = false, close }: { job: string; d
 
 /** The actions a single device has received, newest first. */
 export function DeviceActions({ id, operator }: { id: string; operator: boolean }) {
-  const { data, error } = useApi<(JobResultRow & { jobId: string; name: string; createdAt: string; createdBy: string })[]>(`/devices/${id}/jobs`, 10);
+  const { data, error } = useApi<(JobResultRow & { jobId: string; name: string; kind: JobKind; createdAt: string; createdBy: string })[]>(`/devices/${id}/jobs`, 10);
   const [shown, setShown] = useState<string>();
   return <><ErrorNote message={error} />
-    {data && (data.length === 0 ? <section className="panel empty"><p>No actions have been started for this device.</p></section> :
+    {data && (data.length === 0 ? <section className="panel empty"><p>No actions or deployments have been started for this device.</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Action</th><th>Status</th><th>Started</th><th>Result</th></tr></thead>
-        <tbody>{data.map(j => <tr key={j.jobId}><td><Link to={`/actions/${j.jobId}`}>{j.name}</Link></td><td><JobStatus status={j.status} /></td><td title={when(j.createdAt)}>{ago(j.createdAt)} by {j.createdBy}</td>
-          <td className="wrap">{j.error ?? (j.exitCode != null && `Exit code ${j.exitCode}`)}{operator && j.finishedAt && <button className="quiet" onClick={() => setShown(j.jobId)}>Details</button>}</td></tr>)}</tbody></table></div>)}
+        <tbody>{data.map(j => <tr key={j.jobId}><td><Link to={`${base(j.kind)}/${j.jobId}`}>{j.name}</Link></td><td><JobStatus status={j.status} /></td><td title={when(j.createdAt)}>{ago(j.createdAt)} by {j.createdBy}</td>
+          <td className="wrap">{j.error ?? (j.note ? `${j.note}${j.restartNeeded ? ". Restart needed" : ""}` : j.exitCode != null && `Exit code ${j.exitCode}`)}{operator && j.finishedAt && <button className="quiet" onClick={() => setShown(j.jobId)}>Details</button>}</td></tr>)}</tbody></table></div>)}
     {shown && <ResultDialog job={shown} device={id} close={() => setShown(undefined)} />}</>;
 }
 

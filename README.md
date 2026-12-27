@@ -1,14 +1,14 @@
 # Outrider
 
 Device management for a LAN: one server, a browser console, and an agent that rides along on each Windows PC and reports back.
-Ask every PC a question and get answers in seconds, run scripts on chosen groups, and see hardware, software and patches at a glance.
+Ask every PC a question and get answers in seconds, run scripts, install software on chosen groups, and see hardware, software and patches at a glance.
 Inspired by Tanium's way of working. It is an independent project, not affiliated with or compatible with Tanium.
 
 > **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. There is no multi-factor
 > sign-in yet, the agent is not code-signed, and there has been no independent security review.
 
-Built so far (phases 1 to 4 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
-imaging tools, Active Directory, live questions, actions and device groups. Next is software deployment, then patching and a self-service portal.
+Built so far (phases 1 to 5 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+imaging tools, Active Directory, live questions, actions, device groups and software deployment. Next is patching, then a self-service portal.
 
 `beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
@@ -70,6 +70,21 @@ Windows Application event log. Uninstalling removes the device's key and setting
 Agents need version 0.4 or later. Each order is signed for one device, expires, and runs at most once. If a PC stops in the middle,
 the result is reported as unknown and the script is not repeated. Stopping an action does not end scripts that are already running.
 Roles apply to all devices for now, and past results are kept indefinitely.
+
+## Software
+- **Software** is the library: an MSI, EXE, script or zip with its silent install command, an optional uninstall command, and a way to
+  tell whether it is installed. Outrider suggests commands from the file type; test them on one PC first.
+- **Deploy** installs it on chosen devices, now or at a set time, with a limit on simultaneous devices, retries, and a stop after too
+  many failures. Devices that already have it are skipped. A lowest version turns the same deployment into an update.
+- A deployment can also cover devices that match its group or rules later, so newly imaged PCs receive their programs by themselves.
+- Files are checked against the signed SHA-256 before they run, and interrupted downloads continue where they stopped.
+- Commands run as SYSTEM without a window. Users are not asked first, and Outrider reports a needed restart but never restarts a PC.
+  Programs that users installed only for themselves are not detected.
+
+Agents need version 0.5 or later; older ones wait until they are updated. Only administrators change the library, operators deploy from it.
+Installers are stored in `packages` in the server's data folder, so plan disk space and backup size for them. To protect the network, set
+`DownloadMegabitsPerSecond` (all downloads together, no limit by default) or `SimultaneousDownloads` (25) in the `Beacon` section of
+`settings.json` in the data folder and restart the server.
 
 ## Active Directory (optional)
 Outrider only reads from the domain, over secure LDAP (port 636). In the domain, create:

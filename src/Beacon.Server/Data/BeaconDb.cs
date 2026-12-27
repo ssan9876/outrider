@@ -13,6 +13,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<DirectoryComputer> DirectoryComputers => Set<DirectoryComputer>();
     public DbSet<DeviceGroup> Groups => Set<DeviceGroup>();
     public DbSet<SavedScript> Scripts => Set<SavedScript>();
+    public DbSet<SoftwarePackage> Packages => Set<SoftwarePackage>();
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<JobDevice> JobDevices => Set<JobDevice>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
@@ -54,15 +55,18 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasIndex(x => new { x.Kind, x.Name }).IsUnique();
             e.Property(x => x.Kind).HasConversion<string>();
         });
+        b.Entity<SoftwarePackage>().HasIndex(x => new { x.Name, x.Version }).IsUnique();
         b.Entity<Job>(e =>
         {
             e.Property(x => x.Kind).HasConversion<string>();
             e.HasIndex(x => new { x.Kind, x.CreatedAt });
+            e.HasIndex(x => x.PackageId);
         });
         b.Entity<JobDevice>(e =>
         {
             e.HasKey(x => new { x.JobId, x.DeviceId });
             e.Property(x => x.Status).HasConversion<string>();
+            e.Property(x => x.Attempt).HasDefaultValue(1);
             e.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.DeviceId, x.Status });
             // Agents and the clean-up task look only for unfinished work, which stays small while history grows.

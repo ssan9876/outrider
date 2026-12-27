@@ -19,6 +19,7 @@ export function Dashboard({ admin }: { admin: boolean }) {
         <Tile label="Waiting for approval" value={data.pending} to="/devices?status=pending" dot={data.pending ? "warning" : undefined} />
         {data.missingAgents != null && <Tile label="Missing the agent" value={data.missingAgents} to="/directory" dot={data.missingAgents ? "warning" : undefined} />}
         <Tile label="Failed actions, 7 days" value={data.failedActions} to="/actions" dot={data.failedActions ? "critical" : undefined} />
+        <Tile label="Failed installs, 7 days" value={data.failedInstalls} to="/software?tab=deployments" dot={data.failedInstalls ? "critical" : undefined} />
         <Tile label="Under 10% disk free" value={data.lowDisk} to="/devices?status=lowdisk" dot={data.lowDisk ? "critical" : undefined} />
       </div>
       <div className="columns">

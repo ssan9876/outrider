@@ -7,6 +7,7 @@ import { Dashboard } from "./Dashboard";
 import { DeviceDetailPage, Devices } from "./Devices";
 import { DirectoryPage } from "./Directory";
 import { JobPage, Jobs, NewJob, Scripts } from "./Jobs";
+import { Deploy, SoftwarePage } from "./Software";
 import { Groups } from "./Targets";
 import { Audit, Enrollment, Users } from "./Admin";
 import { ErrorNote, PageHead } from "./ui";
@@ -51,6 +52,7 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
       <NavLink to="/devices">Devices</NavLink>
       <NavLink to="/questions">Questions</NavLink>
       <NavLink to="/actions">Actions</NavLink>
+      <NavLink to="/software">Software</NavLink>
       <NavLink to="/groups">Groups</NavLink>
       {operator && <NavLink to="/scripts">Scripts</NavLink>}
       <NavLink to="/directory">Active Directory</NavLink>
@@ -68,6 +70,9 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
           <Route index element={<Jobs key={kind} kind={kind} role={me.role} />} />
           {operator && <Route path="new" element={<NewJob key={kind} kind={kind} role={me.role} />} />}
           <Route path=":id" element={<JobPage key={pathname} kind={kind} role={me.role} />} /></Route>)}
+        <Route path="/software" element={<SoftwarePage role={me.role} />} />
+        {operator && <Route path="/software/:id/deploy" element={<Deploy key={pathname} />} />}
+        <Route path="/deployments/:id" element={<JobPage key={pathname} kind="Deployment" role={me.role} />} />
         <Route path="/groups" element={<Groups role={me.role} />} />
         {operator && <Route path="/scripts" element={<Scripts admin={admin} />} />}
         <Route path="/directory" element={<DirectoryPage admin={admin} />} />

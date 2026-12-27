@@ -4,17 +4,22 @@ using Beacon.Contracts;
 
 namespace Beacon.Agent;
 
-/// <summary>Runs one PowerShell script as the service account and collects what it prints.</summary>
+/// <summary>Runs one PowerShell script or command as the service account and collects what it prints.</summary>
 public static class ScriptRunner
 {
-    public static async Task<JobResult> RunAsync(string scriptPath, int timeoutSeconds, int maxOutput, CancellationToken stop)
+    /// <summary>-File passes on the script's exit code.</summary>
+    public static Task<JobResult> RunAsync(string scriptPath, int timeoutSeconds, int maxOutput, CancellationToken stop) => RunCommandAsync(
+        $"\"{Environment.SystemDirectory}\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"",
+        Environment.SystemDirectory, timeoutSeconds, maxOutput, stop);
+
+    public static async Task<JobResult> RunCommandAsync(string command, string folder, int timeoutSeconds, int maxOutput, CancellationToken stop)
     {
         var system = Environment.SystemDirectory;
-        // Windows PowerShell writes in the console's code page, so that is switched to UTF-8 first. -File passes on the script's exit code.
+        // Windows PowerShell writes in the console's code page, so that is switched to UTF-8 first.
         var start = new ProcessStartInfo(Path.Combine(system, "cmd.exe"),
-            $"/d /s /c \"\"{system}\\chcp.com\" 65001 >nul & \"{system}\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"\"")
+            $"/d /s /c \"\"{system}\\chcp.com\" 65001 >nul & {command}\"")
         {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = system,
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false),
         };
@@ -22,7 +27,7 @@ public static class ScriptRunner
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
 
         var clock = Stopwatch.StartNew();
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("The command did not start.");
         process.StandardInput.Close(); // A script that waits for typing fails at once instead of hanging.
         var output = new OutputBuffer(maxOutput);
         var reading = Task.WhenAll(output.ReadAsync(process.StandardOutput), output.ReadAsync(process.StandardError));

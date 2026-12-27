@@ -65,7 +65,8 @@ public static class InventoryCollector
             .Where(n => n.Addresses.Count > 0).OrderBy(n => n.Name)];
 
     /// <summary>Reads the uninstall registry keys. Win32_Product is avoided because querying it can trigger MSI repairs.</summary>
-    private static List<SoftwareInfo> Software()
+    /// <param name="includeHidden">Also programs that do not appear in Windows' own list.</param>
+    public static List<SoftwareInfo> Software(bool includeHidden = false)
     {
         var found = new HashSet<SoftwareInfo>();
         foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
@@ -76,7 +77,7 @@ public static class InventoryCollector
             {
                 using var key = root!.OpenSubKey(name);
                 if (key?.GetValue("DisplayName") is not string display || string.IsNullOrWhiteSpace(display)) continue;
-                if (key.GetValue("SystemComponent") is 1 || key.GetValue("ParentKeyName") is not null) continue;
+                if (!includeHidden && (key.GetValue("SystemComponent") is 1 || key.GetValue("ParentKeyName") is not null)) continue;
                 found.Add(new SoftwareInfo(display.Trim(), key.GetValue("DisplayVersion") as string,
                     key.GetValue("Publisher") as string, key.GetValue("InstallDate") as string));
             }

@@ -25,7 +25,7 @@ export function Form({ submit, label, children, cancel, disabled }: { submit: (d
     setBusy(true);
     setError(undefined);
     try { await submit(new FormData(e.currentTarget)); }
-    catch (x) { setError(x instanceof ApiError ? x.message : "Something went wrong. Try again."); }
+    catch (x) { setError(x instanceof ApiError || (x instanceof Error && x.constructor === Error) ? x.message : "Something went wrong. Try again."); }
     finally { setBusy(false); }
   }
   return <form onSubmit={onSubmit}>{children}<ErrorNote message={error} />
@@ -59,5 +59,7 @@ const actions: Record<string, string> = {
   "question.asked": "Question asked", "question.cancelled": "Question stopped", "action.started": "Action started", "action.cancelled": "Action stopped",
   "action.stopped": "Action stopped by its limit", "group.created": "Group created", "group.updated": "Group changed", "group.deleted": "Group deleted",
   "script.created": "Script created", "script.updated": "Script changed", "script.deleted": "Script deleted",
+  "software.created": "Software added", "software.updated": "Software changed", "software.deleted": "Software deleted",
+  "deployment.started": "Deployment started", "deployment.cancelled": "Deployment stopped", "deployment.stopped": "Deployment stopped by its limit",
 };
 export const actionName = (entry: Pick<AuditEntry, "action">) => actions[entry.action] ?? entry.action;

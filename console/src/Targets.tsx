@@ -53,27 +53,27 @@ function DevicePicker({ chosen, change }: { chosen: Map<string, string>; change:
 }
 
 /** Counts the devices a target matches right now. The result belongs to exactly this target, or is undefined. */
-export function usePreview(target: Target | undefined) {
+export function usePreview(target: Target | undefined, software = false) {
   const key = target ? JSON.stringify(target) : "";
   const [version, setVersion] = useState(0);
   const [state, setState] = useState<{ key: string; data?: TargetPreview; error?: string }>({ key: "" });
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key) }).then(
+    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key), software }).then(
       data => { if (current) setState({ key, data }); }, (e: Error) => { if (current) setState({ key, error: e.message }); }), 300);
     return () => { current = false; clearTimeout(timer); };
-  }, [key, version]);
+  }, [key, version, software]);
   const again = useCallback(() => setVersion(v => v + 1), []);
   return { ...(key && state.key === key ? { data: state.data, error: state.error } : {}), again };
 }
 
-export function PreviewNote({ preview }: { preview: { data?: TargetPreview; error?: string } }) {
+export function PreviewNote({ preview, software = false }: { preview: { data?: TargetPreview; error?: string }; software?: boolean }) {
   const p = preview.data;
   if (!p) return <ErrorNote message={preview.error} />;
   return <div className="preview" role="status"><p><strong>{p.count === 0 ? "No active devices match" : `${devices(p.count)}, ${p.online.toLocaleString()} online now`}</strong>
     {p.count > 0 && <span className="muted">: {p.sample.join(", ")}{p.count > p.sample.length && ` and ${(p.count - p.sample.length).toLocaleString()} more`}</span>}</p>
-    {p.outdated > 0 && <p className="notice">{devices(p.outdated)} {p.outdated === 1 ? "has" : "have"} an agent older than 0.4, which cannot receive questions or actions. Update the agent there first.</p>}</div>;
+    {p.outdated > 0 && <p className="notice">{devices(p.outdated)} {p.outdated === 1 ? "has" : "have"} an agent older than {software ? "0.5, which cannot install software. It waits there until the agent is updated." : "0.4, which cannot receive questions or actions. Update the agent there first."}</p>}</div>;
 }
 
 type Mode = "group" | "rules" | "devices" | "all";
@@ -138,7 +138,7 @@ export function Groups({ role }: { role: Role }) {
   const [deleting, setDeleting] = useState<DeviceGroup>();
   const operator = role !== "Viewer";
   return <>
-    <PageHead title="Groups" note="Groups name the devices that questions and actions are for. Groups with rules keep themselves up to date.">
+    <PageHead title="Groups" note="Groups name the devices that questions, actions and software are for. Groups with rules keep themselves up to date.">
       {operator && <button className="primary" onClick={() => setEditing("new")}>New group</button>}</PageHead>
     <ErrorNote message={error} />
     {data && (data.length === 0 ? <section className="panel empty"><p>No groups yet.{operator && " Create one from rules, such as a tag or an operating system, or by choosing devices."}</p></section> :
@@ -147,7 +147,7 @@ export function Groups({ role }: { role: Role }) {
           <td className="wrap">{g.rules ? ruleText(g.rules) : "Chosen by hand"}</td><td>{ago(g.updatedAt)} by {g.updatedBy}</td>
           {operator && <td className="row-actions"><button className="quiet" onClick={() => setEditing(g)}>Edit</button><button className="quiet" onClick={() => setDeleting(g)}>Delete</button></td>}</tr>)}</tbody></table></div>)}
     {editing && <GroupDialog group={editing === "new" ? undefined : editing} close={() => setEditing(undefined)} done={() => { setEditing(undefined); reload(); }} />}
-    {deleting && <Dialog title={`Delete ${deleting.name}?`} close={() => setDeleting(undefined)}><p>Only the group is removed. Its devices, and actions already started for it, are not affected.</p>
+    {deleting && <Dialog title={`Delete ${deleting.name}?`} close={() => setDeleting(undefined)}><p>Only the group is removed. Its devices, and actions and deployments already started for it, are not affected. Deployments no longer pick up later devices through it.</p>
       <Form label="Delete group" cancel={() => setDeleting(undefined)} submit={async () => { await api(`/groups/${deleting.id}`, "DELETE"); setDeleting(undefined); reload(); }}>{null}</Form></Dialog>}
   </>;
 }

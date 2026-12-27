@@ -1,6 +1,6 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-27: phases 1 to 4 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
+Status 2026-12-27: phases 1 to 5 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
 
 - **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
   install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
@@ -8,6 +8,8 @@ Status 2026-12-27: phases 1 to 4 are built. The product is called **Outrider**; 
   domain-joined PC work, and a PC whose name is already in use waits for a person.
 - **Phase 4** was tested with the x64 agent on Windows Server 2025 (every built-in question and action, time limits, large output, restarts,
   offline delivery) and with 1,000 simulated devices, which all answered one question in 4 seconds.
+- **Phase 5** was tested with the x64 agent on Windows Server 2025: MSI, zip and command packages, update, uninstall, failures with their log, time limit,
+  retries, a set start time, stopping, and 900 MB downloads interrupted by restarts of the agent and the server. In the load test, 1,000 simulated devices each installed a 2 MB package in 30 seconds, 50 at a time.
 - **Not tested yet:** the agent on Windows 11, the Arm64 agent, and server versions after 0.1.0 on Windows.
 - **Left for phase 8:** MFA, roles limited to device groups, second-admin approval, deleting old results, and stopping a script that is already running.
 

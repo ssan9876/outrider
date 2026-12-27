@@ -8,17 +8,19 @@ using Microsoft.Extensions.Logging;
 namespace Beacon.Agent;
 
 /// <summary>
-/// Keeps a request open to the server, runs the scripts it sends, and reports the results. Every order is written down before
+/// Keeps a request open to the server, runs the scripts and installers it sends, and reports the results. Every order is written down before
 /// it starts. That way none runs twice, even after a crash or when the server sends it again, and no result is lost.
 /// </summary>
-public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> connect, ILogger log)
+/// <param name="softwareChanged">Called after an installation, so that the inventory is updated soon.</param>
+public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> connect, ILogger log, Action softwareChanged)
 {
     /// <summary>Result is null while the script runs. Reported entries stay until the order can no longer be valid.</summary>
-    private sealed record Entry(Guid JobId, DateTimeOffset ExpiresAt, JobResult? Result, bool Reported);
+    /// <param name="Preparing">Software only: nothing has been installed yet, so the attempt is not used up.</param>
+    private sealed record Entry(Guid JobId, DateTimeOffset ExpiresAt, JobResult? Result, bool Reported, int Attempt = 1, bool Preparing = false);
 
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
     private readonly string _directory = Path.Combine(store.Directory, "jobs");
-    private readonly ConcurrentDictionary<Guid, byte> _running = new();
+    private readonly ConcurrentDictionary<string, byte> _running = new();
     private readonly SemaphoreSlim _reporting = new(1, 1);
     /// <summary>Windows cannot replace a file while it is being read, so reading and writing take turns.</summary>
     private readonly Lock _files = new();
@@ -27,8 +29,10 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
     {
         Directory.CreateDirectory(_directory);
         foreach (var script in Directory.EnumerateFiles(_directory, "*.ps1")) TryDelete(script);
-        foreach (var entry in Entries().Where(e => e.Result is null))
-            Save(entry with { Result = new JobResult(null, "", false, "The agent or the PC stopped while this was running, so its result is unknown.", 0) });
+        SoftwareInstaller.CleanUp(SoftwareDirectory);
+        foreach (var (path, entry) in Entries().Where(e => e.Entry.Result is null))
+            Save(path, entry with { Result = entry.Preparing ? new JobResult(null, "", false, null, 0, Requeue: true)
+                : new JobResult(null, "", false, "The agent or the PC stopped while this was running, so its result is unknown.", 0) });
 
         var failures = 0;
         while (!stop.IsCancellationRequested)
@@ -58,38 +62,50 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
     private void Accept(JobOrder order, CancellationToken stop)
     {
         // The server sends an order again when it saw no answer, so knowing it already is normal.
-        if (File.Exists(PathOf(order.JobId)) || !_running.TryAdd(order.JobId, 0)) return;
+        var path = PathOf(order);
+        if (File.Exists(path) || File.Exists(Path.Combine(_directory, $"{order.JobId}.json")) || !_running.TryAdd(path, 0)) return;
         _ = Task.Run(async () =>
         {
-            try { await HandleAsync(order, stop); }
+            try { await HandleAsync(order, path, stop); }
             catch (Exception) when (stop.IsCancellationRequested) { }
             catch (Exception e) { log.LogError("Job {JobId} failed: {Message}", order.JobId, e.Message); }
-            finally { _running.TryRemove(order.JobId, out _); }
+            finally { _running.TryRemove(path, out _); }
         }, CancellationToken.None);
     }
 
-    private async Task HandleAsync(JobOrder order, CancellationToken stop)
+    private async Task HandleAsync(JobOrder order, string path, CancellationToken stop)
     {
         var config = store.LoadConfig()!;
         using var client = connect(config);
-        if (order.Problem(store.LoadState()!.DeviceId, config.ServerCaPem, DateTimeOffset.UtcNow) is { } problem)
+        var problem = order.Problem(store.LoadState()!.DeviceId, config.ServerCaPem, DateTimeOffset.UtcNow);
+        var software = problem is null && order.Software is not null ? SoftwareOrder.Parse(order.Software) : null;
+        if (order.Attempt < 1 || order.Attempt > (software?.MaxAttempts ?? 1)) problem ??= "It allows no further attempt.";
+        if (problem is not null)
         {
             log.LogWarning("Refused job {JobId}: {Reason}", order.JobId, problem);
-            await client.PostAsync($"/agent/jobs/{order.JobId}/result", new JobResult(null, "", false, $"The agent refused this. {problem}", 0), stop);
+            await client.PostAsync(ResultUrl(order.JobId, order.Attempt), new JobResult(null, "", false, $"The agent refused this. {problem}", 0), stop);
             return;
         }
-        var entry = new Entry(order.JobId, order.ExpiresAt, null, false);
-        Save(entry);
+        var entry = new Entry(order.JobId, order.ExpiresAt, null, false, order.Attempt, Preparing: software is not null);
+        Save(path, entry);
         if (!order.Question)
         {
             try { await client.PostAsync($"/agent/jobs/{order.JobId}/started", new { }, stop); }
             catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Conflict)
             {
-                Save(entry with { Result = new JobResult(null, "", false, "Cancelled before it started.", 0), Reported = true });
+                await FinishAsync(client, path, entry, new JobResult(null, "", false, "Cancelled before it started.", 0, Cancelled: true), stop);
                 return;
             }
             catch (HttpRequestException) { } // The order is valid, so a network fault does not stop it.
             log.LogInformation("Running job {JobId}.", order.JobId);
+        }
+        if (software is not null)
+        {
+            var installer = new SoftwareInstaller(SoftwareDirectory, client, log, () => Save(path, entry = entry with { Preparing = false }));
+            var outcome = await installer.RunAsync(order, software, stop);
+            if (outcome.ExitCode is not null) softwareChanged();
+            await FinishAsync(client, path, entry, outcome, stop);
+            return;
         }
 
         var script = Path.Combine(_directory, $"{order.JobId}.ps1");
@@ -102,8 +118,13 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
         }
         catch (Exception e) when (!stop.IsCancellationRequested) { result = new JobResult(null, "", false, $"The script could not run: {e.Message}", 0); }
         finally { TryDelete(script); }
-        Save(entry with { Result = result });
-        if (!order.Question) log.LogInformation("Job {JobId} finished: {Result}", order.JobId, result.Error ?? $"exit code {result.ExitCode}");
+        await FinishAsync(client, path, entry, result, stop, quiet: order.Question);
+    }
+
+    private async Task FinishAsync(ServerClient client, string path, Entry entry, JobResult result, CancellationToken stop, bool quiet = false)
+    {
+        Save(path, entry with { Result = result });
+        if (!quiet) log.LogInformation("Job {JobId} finished: {Result}", entry.JobId, result.Error ?? result.Note ?? $"exit code {result.ExitCode}");
         // If this fails, the main loop reports it after it has connected again.
         try { await ReportAsync(client, stop); }
         catch (Exception e) when (!stop.IsCancellationRequested) { log.LogWarning("A result will be sent later: {Message}", e.Message); }
@@ -115,18 +136,20 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
         await _reporting.WaitAsync(stop);
         try
         {
-            foreach (var entry in Entries())
+            foreach (var (path, entry) in Entries())
             {
                 if (entry.Reported)
                 {
                     // Until then the order could still be delivered again. A day covers a clock that was corrected.
-                    if (entry.ExpiresAt < DateTimeOffset.UtcNow.AddDays(-1)) File.Delete(PathOf(entry.JobId));
+                    if (entry.ExpiresAt < DateTimeOffset.UtcNow.AddDays(-1)) File.Delete(path);
                     continue;
                 }
                 if (entry.Result is null) continue;
-                try { await client.PostAsync($"/agent/jobs/{entry.JobId}/result", entry.Result, stop); }
+                try { await client.PostAsync(ResultUrl(entry.JobId, entry.Attempt), entry.Result, stop); }
                 catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest) { } // The server will never accept it.
-                Save(entry with { Reported = true, Result = new JobResult(entry.Result.ExitCode, "", false, null, entry.Result.DurationMs) });
+                // Nothing was installed, so the server may send this attempt again and it must not look finished.
+                if (entry.Result.Requeue) { File.Delete(path); continue; }
+                Save(path, entry with { Reported = true, Result = new JobResult(entry.Result.ExitCode, "", false, null, entry.Result.DurationMs) });
             }
         }
         finally { _reporting.Release(); }
@@ -134,23 +157,27 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
 
     // ---- The record on disk ----
 
-    private string PathOf(Guid job) => Path.Combine(_directory, $"{job}.json");
+    private string SoftwareDirectory => Path.Combine(store.Directory, "software");
+    private static string ResultUrl(Guid job, int attempt) => $"/agent/jobs/{job}/result?attempt={attempt}";
 
-    private List<Entry> Entries()
+    /// <summary>The device is part of the name: after enrolling again or merging records, the same deployment is new for this PC.</summary>
+    private string PathOf(JobOrder order) => Path.Combine(_directory, $"{order.JobId:N}-{order.Attempt}-{store.LoadState()!.DeviceId:N}.json");
+
+    private List<(string Path, Entry Entry)> Entries()
     {
         lock (_files)
         {
-            var entries = new List<Entry>();
+            var entries = new List<(string, Entry)>();
             foreach (var file in Directory.EnumerateFiles(_directory, "*.json").ToList())
-                try { if (AgentStore.Load<Entry>(file) is { } entry) entries.Add(entry); }
+                try { if (AgentStore.Load<Entry>(file) is { } entry) entries.Add((file, entry)); }
                 catch (JsonException) { } // Damaged by a power cut. It stays, because it still proves that this order was started.
             return entries;
         }
     }
 
-    private void Save(Entry entry)
+    private void Save(string path, Entry entry)
     {
-        lock (_files) AgentStore.Save(PathOf(entry.JobId), entry);
+        lock (_files) AgentStore.Save(path, entry);
     }
 
     private static void TryDelete(string file)

@@ -440,16 +440,37 @@ namespace Beacon.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("PackageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Retries")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RetryMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Script")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Seal")
                         .HasColumnType("text");
 
                     b.Property<string>("SignerPem")
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Software")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("StartsAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int?>("StopAfterFailures")
                         .HasColumnType("integer");
+
+                    b.Property<string>("TargetJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("TargetText")
                         .IsRequired()
@@ -459,6 +480,8 @@ namespace Beacon.Server.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PackageId");
 
                     b.HasIndex("Kind", "CreatedAt");
 
@@ -472,6 +495,14 @@ namespace Beacon.Server.Data.Migrations
 
                     b.Property<Guid>("DeviceId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ActiveAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Attempt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<long?>("DurationMs")
                         .HasColumnType("bigint");
@@ -489,14 +520,26 @@ namespace Beacon.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("NotBefore")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
                     b.Property<string>("Output")
                         .HasColumnType("text");
+
+                    b.Property<bool>("RestartNeeded")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTimeOffset?>("SentAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Signature")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SignerPem")
                         .HasColumnType("text");
 
                     b.Property<string>("Status")
@@ -554,6 +597,65 @@ namespace Beacon.Server.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Scripts");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.SoftwarePackage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("DetectionJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FileName")
+                        .HasColumnType("text");
+
+                    b.Property<long>("FileSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("InstallCommand")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Sha256")
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<List<int>>("SuccessCodes")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
+                    b.Property<int>("TimeoutSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UninstallCommand")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name", "Version")
+                        .IsUnique();
+
+                    b.ToTable("Packages");
                 });
 
             modelBuilder.Entity("Beacon.Server.Data.User", b =>

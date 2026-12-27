@@ -16,7 +16,7 @@ export type DeviceStatus = "Pending" | "Active" | "Revoked";
 export interface Count { name: string; count: number }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target?: string; detail?: string; ip?: string }
 export interface DashboardData {
-  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; lowDisk: number;
+  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
@@ -44,7 +44,13 @@ export interface EnrollmentKey {
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
 export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; createdAt: string; lastLoginAt?: string }
 
-export type JobKind = "Question" | "Action";
+export type JobKind = "Question" | "Action" | "Deployment";
+export type DetectionKind = "Program" | "File" | "Script";
+export interface Detection { kind: DetectionKind; value: string; minimumVersion?: string }
+export interface SoftwarePackage {
+  id: string; name: string; version: string; description: string; fileName?: string; fileSize: number; sha256?: string; canUninstall: boolean; successCodes: number[];
+  installCommand?: string; uninstallCommand?: string; detection?: Detection | null; timeoutMinutes: number; updatedAt: string; updatedBy: string; openDeployments: number;
+}
 export type RuleField = "Name" | "OperatingSystem" | "Tag" | "Domain" | "Location" | "DirectoryGroup" | "IpAddress" | "Software" | "Model";
 export type RuleOperator = "Is" | "IsNot" | "Contains" | "NotContains";
 export interface GroupRule { field: RuleField; operator: RuleOperator; value: string }
@@ -52,11 +58,13 @@ export interface DeviceGroup { id: string; name: string; description?: string; d
 export type Target = { all: true } | { groupId: string } | { deviceIds: string[] } | { rules: GroupRule[] };
 export interface TargetPreview { text: string; count: number; online: number; outdated: number; sample: string[]; devices?: { id: string; hostname: string }[] | null }
 export interface Script { id: string; builtIn: boolean; name: string; description: string; body: string; timeoutSeconds: number; updatedAt?: string; updatedBy?: string }
-export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; expiresAt: string; endedAt?: string; endReason?: string; counts: Record<string, number> }
+export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; endedAt?: string; endReason?: string; counts: Record<string, number> }
 export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
-export interface Job extends JobSummary { kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number }
+export interface Job extends JobSummary { kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
+  packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null }
 export interface JobResultRow {
   deviceId: string; hostname: string; status: string; finishedAt?: string; exitCode?: number; error?: string; durationMs?: number; output?: string; truncated?: boolean;
+  note?: string; restartNeeded?: boolean; attempt?: number; notBefore?: string;
 }
 export interface JobDevices { total: number; page: number; pageSize: number; deviceIds: string[]; items: JobResultRow[] }
 export interface Answers { total: number; items: { answer: string; count: number; deviceIds: string[] }[] }
@@ -88,6 +96,27 @@ async function request(path: string, method: string, body?: unknown): Promise<Re
 export async function api<T = void>(path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await request(path, method, body);
   return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+/** Sends a file with progress, which fetch cannot report. */
+export function upload(file: File, progress: (sent: number) => void, signal: AbortSignal): Promise<{ sha256: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/software/files");
+    x.setRequestHeader("X-Beacon", "1");
+    x.upload.onprogress = e => progress(e.loaded);
+    x.onload = () => {
+      let body: { error?: string } = {};
+      try { body = JSON.parse(x.responseText); } catch { /* Not every error has a body. */ }
+      if (x.status === 401) window.dispatchEvent(new Event("signed-out"));
+      if (x.status === 200) resolve(body as { sha256: string; size: number });
+      else reject(new ApiError(body.error ?? `The upload failed (${x.status}).`, x.status));
+    };
+    x.onerror = () => reject(new ApiError("The upload was interrupted. Check the connection and choose the file again.", 0));
+    x.onabort = () => reject(new ApiError("Cancelled.", 0));
+    signal.addEventListener("abort", () => x.abort());
+    x.send(file);
+  });
 }
 
 export function save(content: Blob, name: string) {
@@ -131,5 +160,6 @@ export function ago(iso?: string) {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
 }
+export const bytes = (n: number) => n < 1024 ** 2 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
 export const size = (bytes?: number) => bytes === undefined ? "Unknown"
   : bytes >= 1e12 ? `${(bytes / 1024 ** 4).toFixed(1)} TB` : `${Math.round(bytes / 1024 ** 3).toLocaleString()} GB`;
