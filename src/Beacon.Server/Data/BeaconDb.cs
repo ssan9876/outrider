@@ -21,6 +21,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<PatchApproval> Approvals => Set<PatchApproval>();
     public DbSet<DevicePatch> DevicePatches => Set<DevicePatch>();
     public DbSet<PortalRequest> PortalRequests => Set<PortalRequest>();
+    public DbSet<ServerSettings> Settings => Set<ServerSettings>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -50,6 +51,12 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.ToTable("DirectorySettings", t => t.HasCheckConstraint("CK_DirectorySettings_OneRow", "\"Id\" = 1"));
             e.Property(x => x.Id).ValueGeneratedNever();
         });
+        b.Entity<ServerSettings>(e =>
+        {
+            e.ToTable("Settings", t => t.HasCheckConstraint("CK_Settings_OneRow", "\"Id\" = 1"));
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasData(new ServerSettings());
+        });
         b.Entity<DirectoryComputer>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<DeviceGroup>(e =>
         {
@@ -67,6 +74,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.Property(x => x.Kind).HasConversion<string>();
             e.HasIndex(x => new { x.Kind, x.CreatedAt });
             e.HasIndex(x => x.PackageId);
+            e.HasIndex(x => x.AwaitingApproval).HasFilter("\"AwaitingApproval\"");
         });
         b.Entity<JobDevice>(e =>
         {
@@ -107,6 +115,8 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
         });
         b.Entity<AuditEntry>().HasIndex(x => x.At);
     }
+
+    public Task<ServerSettings> SettingsAsync() => Settings.SingleAsync();
 
     public void AddAudit(string actor, string action, string? target = null, string? detail = null, string? ip = null) =>
         Audit.Add(new AuditEntry { At = DateTimeOffset.UtcNow, Actor = actor, Action = action, Target = target, Detail = detail, Ip = ip });

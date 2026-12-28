@@ -467,6 +467,15 @@ namespace Beacon.Server.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("AwaitingApproval")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -493,6 +502,9 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int>("OpenMinutes")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("PackageId")
                         .HasColumnType("uuid");
@@ -529,6 +541,9 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<int?>("StopAfterFailures")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("StopRequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("TargetJson")
                         .HasColumnType("text");
 
@@ -540,6 +555,9 @@ namespace Beacon.Server.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AwaitingApproval")
+                        .HasFilter("\"AwaitingApproval\"");
 
                     b.HasIndex("PackageId");
 
@@ -605,6 +623,9 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("StopSentAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("Truncated")
                         .HasColumnType("boolean");
@@ -816,6 +837,35 @@ namespace Beacon.Server.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Scripts");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.ServerSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ApprovalDevices")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AuditDays")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("JobHistoryDays")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Settings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Settings_OneRow", "\"Id\" = 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            JobHistoryDays = 180
+                        });
                 });
 
             modelBuilder.Entity("Beacon.Server.Data.SoftwarePackage", b =>

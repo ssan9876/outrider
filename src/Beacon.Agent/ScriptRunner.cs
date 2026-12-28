@@ -8,11 +8,13 @@ namespace Beacon.Agent;
 public static class ScriptRunner
 {
     /// <summary>-File passes on the script's exit code.</summary>
-    public static Task<JobResult> RunAsync(string scriptPath, int timeoutSeconds, int maxOutput, CancellationToken stop) => RunCommandAsync(
+    public static Task<JobResult> RunAsync(string scriptPath, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel = default) => RunCommandAsync(
         $"\"{Environment.SystemDirectory}\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"",
-        Environment.SystemDirectory, timeoutSeconds, maxOutput, stop);
+        Environment.SystemDirectory, timeoutSeconds, maxOutput, stop, cancel);
 
-    public static async Task<JobResult> RunCommandAsync(string command, string folder, int timeoutSeconds, int maxOutput, CancellationToken stop)
+    /// <param name="stop">The service is stopping.</param>
+    /// <param name="cancel">An administrator wants the script to end.</param>
+    public static async Task<JobResult> RunCommandAsync(string command, string folder, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel = default)
     {
         var system = Environment.SystemDirectory;
         // Windows PowerShell writes in the console's code page, so that is switched to UTF-8 first.
@@ -33,19 +35,19 @@ public static class ScriptRunner
         var reading = Task.WhenAll(output.ReadAsync(process.StandardOutput), output.ReadAsync(process.StandardError));
 
         string? error = null;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop, cancel);
         limit.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         try { await process.WaitForExitAsync(limit.Token); }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
-            error = $"Stopped after {timeoutSeconds} seconds, its time limit.";
+            error = cancel.IsCancellationRequested ? "Stopped by an administrator while it was running." : $"Stopped after {timeoutSeconds} seconds, its time limit.";
             process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(10), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
         // A program the script left running can keep the output open for ever, so this does not wait for long.
         await reading.WaitAsync(TimeSpan.FromSeconds(5), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         var (text, truncated) = output.Take();
-        return new JobResult(error is null ? process.ExitCode : null, text, truncated, error, clock.ElapsedMilliseconds);
+        return new JobResult(error is null ? process.ExitCode : null, text, truncated, error, clock.ElapsedMilliseconds, Cancelled: error is not null && cancel.IsCancellationRequested);
     }
 
     /// <summary>Output and errors in the order they arrive, up to a limit. The rest is read and dropped, so the script never blocks.</summary>

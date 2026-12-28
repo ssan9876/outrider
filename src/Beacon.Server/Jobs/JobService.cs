@@ -27,6 +27,11 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     /// <summary>The first agent with the self-service portal.</summary>
     public static readonly Version PortalAgent = new(0, 7);
 
+    /// <summary>The first agent that can end a running script.</summary>
+    public static readonly Version StopAgent = new(0, 8);
+    /// <summary>How long a job waits for its approval.</summary>
+    private static readonly TimeSpan ApprovalTime = TimeSpan.FromDays(7);
+
     /// <summary>An older agent would refuse the work, so it waits until the agent is updated.</summary>
     private static bool Supports(string agent, JobKind kind) => kind switch { JobKind.Deployment => AgentIs(agent, SoftwareAgent), JobKind.Patching => AgentIs(agent, PatchAgent), _ => true };
 
@@ -34,8 +39,21 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
 
     // ---- Creating ----
 
-    public async Task CreateAsync(BeaconDb db, Job job, List<(Guid Id, string Hostname)> devices, CancellationToken cancel)
+    /// <param name="approval">Whether a person started it, so that a large one needs a second person.</param>
+    public async Task CreateAsync(BeaconDb db, Job job, List<(Guid Id, string Hostname)> devices, CancellationToken cancel, bool approval = false)
     {
+        if (job.Kind is JobKind.Action or JobKind.Deployment && approval && (await db.SettingsAsync()).ApprovalDevices is { } limit && (devices.Count >= limit || job.TargetJson is not null))
+        {
+            var now = DateTimeOffset.UtcNow;
+            job.AwaitingApproval = true;
+            job.OpenMinutes = (int)Math.Ceiling((job.ExpiresAt - (job.StartsAt ?? now)).TotalMinutes);
+            job.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds((now + ApprovalTime).ToUnixTimeSeconds());
+            db.Jobs.Add(job);
+            db.JobDevices.AddRange(devices.Select(d => new JobDevice { JobId = job.Id, DeviceId = d.Id, Hostname = d.Hostname, Signature = "" }));
+            db.AddAudit(job.CreatedBy, "approval.requested", job.Name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}. {job.TargetText}");
+            await db.SaveChangesAsync(cancel);
+            return;
+        }
         var (key, pem) = ca.JobSigner();
         using (key)
         {
@@ -47,6 +65,39 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         await db.SaveChangesAsync(cancel);
         if (job.MaxConcurrent is null) foreach (var (id, _) in devices) signal.Wake(id);
         else await FillAsync(db, job.Id, cancel);
+    }
+
+    public static IQueryable<Job> AwaitingApproval(BeaconDb db, DateTimeOffset now) => db.Jobs.AsNoTracking().Where(j => j.AwaitingApproval && j.EndedAt == null && j.ExpiresAt > now);
+
+    /// <summary>Signs and releases a job exactly as it was requested. Returns the reason if that is not possible.</summary>
+    public async Task<string?> ApproveAsync(BeaconDb db, Guid id, string actor, string? ip, CancellationToken cancel)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(cancel);
+        var job = await db.Jobs.FromSql($"""SELECT * FROM "Jobs" WHERE "Id" = {id} FOR UPDATE""").SingleOrDefaultAsync(cancel);
+        var now = DateTimeOffset.UtcNow;
+        if (job is not { AwaitingApproval: true, EndedAt: null } || job.ExpiresAt <= now) return "This is no longer waiting for approval.";
+        if (job.CreatedBy.Equals(actor, StringComparison.OrdinalIgnoreCase)) return "Someone else has to approve what you started.";
+        var from = job.StartsAt > now ? job.StartsAt.Value : now;
+        (job.AwaitingApproval, job.ApprovedBy, job.ApprovedAt) = (false, actor, now);
+        job.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(from.AddMinutes(job.OpenMinutes).ToUnixTimeSeconds());
+        // A device that was deleted or revoked in the meantime is left out.
+        var rows = await db.JobDevices.Where(t => t.JobId == id && t.Status == JobDeviceStatus.Waiting).ToListAsync(cancel);
+        var active = (await db.Devices.Where(d => d.Status == DeviceStatus.Active).Select(d => d.Id).ToListAsync(cancel)).ToHashSet();
+        var (key, pem) = ca.JobSigner();
+        using (key)
+        {
+            job.SignerPem = pem;
+            if (job.TargetJson is not null) job.Seal = Sign(key, job, Guid.Empty);
+            foreach (var row in rows)
+                if (active.Contains(row.DeviceId)) row.Signature = Sign(key, job, row.DeviceId);
+                else row.Status = JobDeviceStatus.Cancelled;
+        }
+        db.AddAudit(actor, "approval.given", job.Name, $"Requested by {job.CreatedBy}. {rows.Count:N0} {(rows.Count == 1 ? "device" : "devices")}", ip);
+        await db.SaveChangesAsync(cancel);
+        await tx.CommitAsync(cancel);
+        if (job.MaxConcurrent is null) foreach (var row in rows) signal.Wake(row.DeviceId);
+        else await FillAsync(db, id, cancel);
+        return null;
     }
 
     private static string Sign(ECDsa key, Job job, Guid device) => Convert.ToBase64String(key.SignData(
@@ -76,7 +127,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
 
     // ---- Delivering ----
 
-    public async Task<List<JobOrder>> WaitForWorkAsync(BeaconDb db, Guid device, CancellationToken cancel)
+    public async Task<WorkResponse> WaitForWorkAsync(BeaconDb db, Guid device, CancellationToken cancel)
     {
         var until = DateTimeOffset.UtcNow + Hold;
         while (true)
@@ -86,14 +137,28 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
             try
             {
                 var orders = await ClaimAsync(db, device, cancel);
-                if (orders.Count > 0) return orders;
+                var stops = await StopsAsync(db, device, cancel);
+                if (orders.Count > 0 || stops.Count > 0) return new(orders, stops);
                 var left = until - DateTimeOffset.UtcNow;
-                if (left <= TimeSpan.Zero) return [];
-                try { if (!await wake.Task.WaitAsync(left, cancel)) return []; }
-                catch (TimeoutException) { return []; }
+                if (left <= TimeSpan.Zero) return new([]);
+                try { if (!await wake.Task.WaitAsync(left, cancel)) return new([]); }
+                catch (TimeoutException) { return new([]); }
             }
             finally { signal.Leave(device, wake); }
         }
+    }
+
+    /// <summary>Scripts this device should end. Repeated every half minute until it reports a result, in case the message was lost.</summary>
+    private static async Task<List<Guid>> StopsAsync(BeaconDb db, Guid device, CancellationToken cancel)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var again = now.AddSeconds(-30);
+        var open = db.JobDevices.Where(t => t.DeviceId == device && (t.Status == JobDeviceStatus.Running || t.Status == JobDeviceStatus.Sent)
+            && (t.StopSentAt == null || t.StopSentAt < again) && db.Jobs.Any(j => j.Id == t.JobId && j.StopRequestedAt != null));
+        var ids = await open.Select(t => t.JobId).ToListAsync(cancel);
+        if (ids.Count == 0 || !AgentIs(await db.Devices.Where(d => d.Id == device).Select(d => d.AgentVersion).SingleAsync(cancel), StopAgent)) return [];
+        await open.Where(t => ids.Contains(t.JobId)).ExecuteUpdateAsync(s => s.SetProperty(t => t.StopSentAt, now), cancel);
+        return ids;
     }
 
     private static IQueryable<JobDevice> InFlight(BeaconDb db, DateTimeOffset now)
@@ -109,7 +174,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         var open = await (from t in db.JobDevices.AsNoTracking()
                           where t.DeviceId == device && (t.Status == JobDeviceStatus.Waiting || (t.Status == JobDeviceStatus.Sent && t.SentAt <= lease)) && (t.NotBefore == null || t.NotBefore <= now)
                           join j in db.Jobs on t.JobId equals j.Id
-                          where j.EndedAt == null && j.ExpiresAt > now && (j.StartsAt == null || j.StartsAt <= now)
+                          where j.EndedAt == null && !j.AwaitingApproval && j.ExpiresAt > now && (j.StartsAt == null || j.StartsAt <= now)
                           orderby j.CreatedAt
                           select new { Job = j, t.Signature, t.SignerPem, t.Attempt }).Take(50).ToListAsync(cancel);
         if (open.Count == 0) return [];
@@ -147,7 +212,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     {
         var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == jobId, cancel);
         var now = DateTimeOffset.UtcNow;
-        if (job is not { MaxConcurrent: { } max, EndedAt: null } || job.StartsAt > now) return;
+        if (job is not { MaxConcurrent: { } max, EndedAt: null, AwaitingApproval: false } || job.StartsAt > now) return;
         var free = max - await InFlight(db, now).CountAsync(t => t.JobId == jobId, cancel);
         if (free <= 0) return;
         var waiting = await db.JobDevices.Where(t => t.JobId == jobId && t.Status == JobDeviceStatus.Waiting && (t.NotBefore == null || t.NotBefore <= now)).OrderBy(t => t.Hostname)
@@ -239,6 +304,19 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         return true;
     }
 
+    /// <summary>Ends scripts that are running now. Only for actions: an installer that is cut off can leave a PC broken. Returns how many it concerns.</summary>
+    public async Task<int> StopRunningAsync(BeaconDb db, Job job, string actor, string? ip)
+    {
+        if (job.Kind != JobKind.Action) return 0;
+        var devices = await db.JobDevices.Where(t => t.JobId == job.Id && (t.Status == JobDeviceStatus.Running || t.Status == JobDeviceStatus.Sent)).Select(t => t.DeviceId).ToListAsync();
+        if (devices.Count == 0) return 0;
+        await db.Jobs.Where(j => j.Id == job.Id).ExecuteUpdateAsync(s => s.SetProperty(j => j.StopRequestedAt, DateTimeOffset.UtcNow));
+        db.AddAudit(actor, "action.ended", job.Name, $"Running scripts told to end on {devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}", ip);
+        await db.SaveChangesAsync();
+        foreach (var id in devices) signal.Wake(id);
+        return devices.Count;
+    }
+
     /// <summary>A device that failed and was only waiting for another attempt has failed, whatever ended the job.</summary>
     private static Task<int> CloseRetriesAsync(BeaconDb db, Expression<Func<JobDevice, bool>> which, CancellationToken cancel = default) =>
         db.JobDevices.Where(which).Where(t => t.Status == JobDeviceStatus.Waiting && t.Attempt > 1)
@@ -249,16 +327,38 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        var pruned = DateTimeOffset.MinValue;
         do
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                await SweepAsync(scope.ServiceProvider.GetRequiredService<BeaconDb>(), DateTimeOffset.UtcNow, stop);
+                var db = scope.ServiceProvider.GetRequiredService<BeaconDb>();
+                await SweepAsync(db, DateTimeOffset.UtcNow, stop);
+                if (DateTimeOffset.UtcNow - pruned < TimeSpan.FromHours(6)) continue;
+                await PruneAsync(db, DateTimeOffset.UtcNow, stop);
+                pruned = DateTimeOffset.UtcNow;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch (Exception e) { log.LogWarning("Job clean-up failed and will be repeated: {Message}", e.Message); }
         } while (await timer.WaitForNextTickAsync(stop).AsTask().ContinueWith(t => t.IsCompletedSuccessfully && t.Result, TaskScheduler.Default));
+    }
+
+    /// <summary>Deletes history that is older than the settings allow. Work that is still open always stays.</summary>
+    public static async Task PruneAsync(BeaconDb db, DateTimeOffset now, CancellationToken cancel)
+    {
+        var settings = await db.SettingsAsync();
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(10));
+        if (settings.JobHistoryDays is { } days)
+        {
+            var before = now.AddDays(-days);
+            var old = db.Jobs.Where(j => (j.EndedAt ?? j.ExpiresAt) < before && !db.JobDevices.Any(t => t.JobId == j.Id
+                && (t.Status == JobDeviceStatus.Waiting || t.Status == JobDeviceStatus.Sent || t.Status == JobDeviceStatus.Running)));
+            // In small steps, so that devices never wait long for a lock.
+            while (await db.Jobs.Where(j => old.OrderBy(o => o.CreatedAt).Take(50).Select(o => o.Id).Contains(j.Id)).ExecuteDeleteAsync(cancel) > 0) { }
+            await db.PortalRequests.Where(r => r.State != PortalRequestState.Waiting && r.DecidedAt < before).ExecuteDeleteAsync(cancel);
+        }
+        if (settings.AuditDays is { } keep) await db.Audit.Where(a => a.At < now.AddDays(-keep)).ExecuteDeleteAsync(cancel);
     }
 
     /// <summary>Closes work that can no longer finish, and starts devices for jobs with a limit.</summary>
@@ -275,9 +375,9 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
                     && (t.Status == JobDeviceStatus.Running || j.EndedAt != null || j.ExpiresAt <= now)))
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, JobDeviceStatus.NoResult)
                 .SetProperty(t => t.Error, "The device received this but never reported back."), cancel);
-        foreach (var job in await db.Jobs.AsNoTracking().Where(j => j.TargetJson != null && j.EndedAt == null && j.ExpiresAt > now).ToListAsync(cancel))
+        foreach (var job in await db.Jobs.AsNoTracking().Where(j => j.TargetJson != null && j.EndedAt == null && !j.AwaitingApproval && j.ExpiresAt > now).ToListAsync(cancel))
             await ExtendAsync(db, job, cancel);
-        var limited = await db.Jobs.Where(j => j.MaxConcurrent != null && j.EndedAt == null && j.ExpiresAt > now
+        var limited = await db.Jobs.Where(j => j.MaxConcurrent != null && j.EndedAt == null && !j.AwaitingApproval && j.ExpiresAt > now
             && db.JobDevices.Any(t => t.JobId == j.Id && t.Status == JobDeviceStatus.Waiting)).Select(j => j.Id).ToListAsync(cancel);
         foreach (var id in limited) await FillAsync(db, id, cancel);
     }

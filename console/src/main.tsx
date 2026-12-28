@@ -6,11 +6,11 @@ import { Account, Login, MfaRequired, Setup } from "./Auth";
 import { Dashboard } from "./Dashboard";
 import { DeviceDetailPage, Devices } from "./Devices";
 import { DirectoryPage } from "./Directory";
-import { JobPage, Jobs, NewJob, Scripts } from "./Jobs";
+import { Approvals, JobPage, Jobs, NewJob, Scripts } from "./Jobs";
 import { Deploy, SoftwarePage } from "./Software";
 import { PatchingPage } from "./Patching";
 import { Groups } from "./Targets";
-import { Audit, Enrollment, Users } from "./Admin";
+import { Audit, Enrollment, SettingsPage, Users } from "./Admin";
 import { ErrorNote, PageHead } from "./ui";
 import "@fontsource/barlow-semi-condensed/latin-500.css";
 import "@fontsource/barlow-semi-condensed/latin-600.css";
@@ -63,7 +63,7 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
       <NavLink to="/groups">Groups</NavLink>
       {operator && <NavLink to="/scripts">Scripts</NavLink>}
       <NavLink to="/directory">Active Directory</NavLink>
-      {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink></>}
+      {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink><NavLink to="/settings">Settings</NavLink></>}
       <div className="account"><NavLink to="/account"><strong>{me.username}</strong><small>{me.role}</small></NavLink>
         <button className="quiet" onClick={signOut}>Sign out</button></div>
     </nav>
@@ -81,12 +81,13 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
         <Route path="/deployments/:id" element={<JobPage key={pathname} kind="Deployment" role={me.role} />} />
         <Route path="/patching" element={<PatchingPage role={me.role} />} />
         <Route path="/patch-runs/:id" element={<JobPage key={pathname} kind="Patching" role={me.role} />} />
+        <Route path="/approvals" element={<Approvals />} />
         <Route path="/groups" element={<Groups role={me.role} />} />
         {operator && <Route path="/scripts" element={<Scripts admin={admin} />} />}
         <Route path="/directory" element={<DirectoryPage admin={admin} />} />
         <Route path="/account" element={<Account me={me} refresh={refresh} />} />
         {admin && <><Route path="/enrollment" element={<Enrollment />} />
-          <Route path="/users" element={<Users me={me} />} /><Route path="/audit" element={<Audit />} /></>}
+          <Route path="/users" element={<Users me={me} />} /><Route path="/audit" element={<Audit />} /><Route path="/settings" element={<SettingsPage />} /></>}
         <Route path="*" element={<PageHead title="Page not found" note="Choose a page from the menu." />} />
       </Routes>
     </main>

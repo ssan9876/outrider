@@ -179,7 +179,7 @@ public static class AgentApi
         var id = device.Id;
         db.ChangeTracker.Clear();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, app.ApplicationStopping);
-        try { return Results.Ok(new WorkResponse(await jobs.WaitForWorkAsync(db, id, stop.Token))); }
+        try { return Results.Ok(await jobs.WaitForWorkAsync(db, id, stop.Token)); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Results.Ok(new WorkResponse([])); }
     }
 

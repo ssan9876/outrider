@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type Me, type PackageOptions, type Role, type UserRow } from "./api";
+import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type Me, type PackageOptions, type Role, type Settings, type UserRow } from "./api";
 import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
 
 export function Enrollment() {
@@ -81,6 +81,27 @@ export function Users({ me }: { me: Me }) {
     }}>{editing.directory ? <><p>This account's role and password come from the domain. You can block it from using Outrider.</p><input type="hidden" name="role" value={editing.role} /></> : <><RoleSelect value={editing.role} />
       <Field label="New password" hint="Leave empty to keep the current one"><input name="password" type="password" minLength={12} autoComplete="new-password" /></Field></>}
       <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />{editing.directory ? "Block this account in Outrider" : "Disable this account"}</label></Form></Dialog>}
+  </>;
+}
+
+export function SettingsPage() {
+  const { data, error, reload } = useApi<Settings>("/settings");
+  const [saved, setSaved] = useState(0);
+  const number = (f: FormData, name: string) => f.get(name) ? Number(f.get(name)) : null;
+  return <>
+    <PageHead title="Settings" />
+    <ErrorNote message={error} />
+    {data && <div className="form-page"><Form key={saved} label="Save settings" submit={async f => {
+      await api("/settings", "PUT", { jobHistoryDays: number(f, "jobs"), auditDays: number(f, "audit"), approvalDevices: number(f, "approval") });
+      reload(); setSaved(n => n + 1);
+    }}>
+      <section className="panel"><h2>Second approval</h2>
+        <Field label="Ask another administrator from this many devices" hint="For scripts and software deployments. A deployment that also covers later devices always needs it. Leave empty to turn it off.">
+          <input name="approval" type="number" min={1} max={100000} defaultValue={data.approvalDevices ?? ""} /></Field></section>
+      <section className="panel"><h2>History</h2><div className="pair">
+        <Field label="Keep results for (days)" hint="Questions, actions, deployments and patching history. Leave empty to keep everything."><input name="jobs" type="number" min={7} max={3650} defaultValue={data.jobHistoryDays ?? ""} /></Field>
+        <Field label="Keep the audit log for (days)" hint="At least 365. Leave empty to keep everything."><input name="audit" type="number" min={365} max={3650} defaultValue={data.auditDays ?? ""} /></Field></div></section>
+    </Form>{saved > 0 && <p role="status">Settings saved.</p>}</div>}
   </>;
 }
 

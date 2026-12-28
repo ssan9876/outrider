@@ -18,7 +18,7 @@ export interface AuditEntry { id: number; at: string; actor: string; action: str
 export interface FleetDevice { id: string; hostname: string; online: boolean; restart: boolean; lowDisk: boolean; unpatched: boolean }
 export interface DashboardData {
   fleet: FleetDevice[];
-  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; appRequests: number; missingSecurity: number; restartPending: number; lowDisk: number;
+  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; appRequests: number; jobApprovals: number; missingSecurity: number; restartPending: number; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
@@ -61,9 +61,11 @@ export interface DeviceGroup { id: string; name: string; description?: string; d
 export type Target = { all: true } | { groupId: string } | { deviceIds: string[] } | { rules: GroupRule[] };
 export interface TargetPreview { text: string; count: number; online: number; outdated: number; sample: string[]; devices?: { id: string; hostname: string }[] | null }
 export interface Script { id: string; builtIn: boolean; name: string; description: string; body: string; timeoutSeconds: number; updatedAt?: string; updatedBy?: string }
-export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; endedAt?: string; endReason?: string; counts: Record<string, number> }
+export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; endedAt?: string; endReason?: string; awaitingApproval: boolean; counts: Record<string, number> }
 export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
-export interface Job extends JobSummary { kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
+export interface Settings { jobHistoryDays?: number | null; auditDays?: number | null; approvalDevices?: number | null }
+export interface WaitingJob { id: string; kind: JobKind; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; devices: number }
+export interface Job extends JobSummary { openMinutes: number; approvedBy?: string; stopRequestedAt?: string; kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
   packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null;
   patches?: { restart: RestartMode; noticeMinutes: number; updates: { id: string; title: string }[] } | null }
 export interface JobResultRow {

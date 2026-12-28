@@ -4,6 +4,7 @@ using System.Text.Json;
 using Beacon.Contracts;
 using Beacon.Server.ActiveDirectory;
 using Beacon.Server.Data;
+using Beacon.Server.Jobs;
 using Beacon.Server.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -62,6 +63,7 @@ public static class AdminApi
 
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
         MfaApi.Map(open, session, admin);
+        SettingsApi.Map(api, admin);
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
         SoftwareApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
@@ -239,6 +241,7 @@ public static class AdminApi
             failedInstalls = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Deployment)),
             appRequests = await db.PortalRequests.CountAsync(r => r.State == PortalRequestState.Waiting),
+            jobApprovals = await JobService.AwaitingApproval(db, DateTimeOffset.UtcNow).CountAsync(),
             missingSecurity = missing.Count,
             fleet = fleet.Select(d => new { d.Id, d.Hostname, d.online, d.restart, d.lowDisk, unpatched = missing.Contains(d.Id) }),
             restartPending = await active.CountAsync(d => d.RestartPending),

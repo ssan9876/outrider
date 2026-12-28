@@ -21,6 +21,8 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
     private readonly string _directory = Path.Combine(store.Directory, "jobs");
     private readonly ConcurrentDictionary<string, byte> _running = new();
+    /// <summary>Lets the server end a script that is running.</summary>
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _scripts = new();
     private readonly SemaphoreSlim _reporting = new(1, 1);
     /// <summary>Windows cannot replace a file while it is being read, so reading and writing take turns.</summary>
     private readonly Lock _files = new();
@@ -44,7 +46,9 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
                 while (true)
                 {
                     await ReportAsync(client, stop);
-                    foreach (var order in (await client.PostAsync<object, WorkResponse>("/agent/work", new { }, stop)).Jobs) Accept(order, stop);
+                    var work = await client.PostAsync<object, WorkResponse>("/agent/work", new { }, stop);
+                    foreach (var order in work.Jobs) Accept(order, stop);
+                    foreach (var id in work.Stop ?? []) End(id);
                     failures = 0;
                 }
             }
@@ -57,6 +61,15 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
                 await Task.Delay(TimeSpan.FromSeconds(delay), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
+    }
+
+    private void End(Guid job)
+    {
+        // Not running any more, or not yet. The server repeats this until it has a result.
+        if (!_scripts.TryGetValue(job, out var script)) return;
+        log.LogInformation("Ending job {JobId}, as the server asked.", job);
+        try { script.Cancel(); }
+        catch (ObjectDisposedException) { } // It finished at this moment.
     }
 
     private void Accept(JobOrder order, CancellationToken stop)
@@ -121,14 +134,20 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
 
         var script = Path.Combine(_directory, $"{order.JobId}.ps1");
         JobResult result;
+        using var cancel = new CancellationTokenSource();
+        if (!order.Question) _scripts[order.JobId] = cancel;
         try
         {
             // Windows PowerShell reads a file as UTF-8 only when it starts with a byte order mark.
             await File.WriteAllTextAsync(script, order.Script, new UTF8Encoding(true), stop);
-            result = await ScriptRunner.RunAsync(script, order.TimeoutSeconds, order.Question ? JobResult.MaxQuestionOutput : JobResult.MaxActionOutput, stop);
+            result = await ScriptRunner.RunAsync(script, order.TimeoutSeconds, order.Question ? JobResult.MaxQuestionOutput : JobResult.MaxActionOutput, stop, cancel.Token);
         }
         catch (Exception e) when (!stop.IsCancellationRequested) { result = new JobResult(null, "", false, $"The script could not run: {e.Message}", 0); }
-        finally { TryDelete(script); }
+        finally
+        {
+            _scripts.TryRemove(order.JobId, out _);
+            TryDelete(script);
+        }
         await FinishAsync(client, path, entry, result, stop, quiet: order.Question);
     }
 

@@ -11,61 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Beacon.Tests;
 
-public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture>
+public sealed class JobTests(ServerFixture server) : JobTestBase(server), IClassFixture<ServerFixture>
 {
-    private JobService Jobs => server.Services.GetRequiredService<JobService>();
-    private Task<JsonElement> Get(string path) => server.Admin.GetFromJsonAsync<JsonElement>(path);
-
-    private async Task<T> Db<T>(Func<BeaconDb, Task<T>> action)
-    {
-        await using var scope = server.Services.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<BeaconDb>());
-    }
-
-    private async Task<TestDevice> Device(string name)
-    {
-        var device = await ServerFixture.Enroll(await server.CreateKey(), name);
-        await device.CheckIn(name);
-        return device;
-    }
-
-    private static object Target(params TestDevice[] devices) => new { deviceIds = devices.Select(d => d.Id) };
-
-    private async Task<Guid> Start(object request, HttpClient? client = null)
-    {
-        var response = await (client ?? server.Admin).PostAsJsonAsync("/api/jobs", request);
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
-        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
-    }
-
-    private Task<Guid> Action(TestDevice[] devices, int? maxConcurrent = null, int? stopAfterFailures = null) =>
-        Start(new { kind = "Action", name = "Test", script = "'hello'", target = Target(devices), expectedDevices = devices.Length, maxConcurrent, stopAfterFailures });
-
-    /// <summary>Asks for work, but gives up after a moment instead of holding the request open.</summary>
-    private static async Task<List<JobOrder>> Work(TestDevice device, double seconds = 1.5)
-    {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
-        try { return (await device.Client.PostAsync<object, WorkResponse>("/agent/work", new { }, limit.Token)).Jobs; }
-        catch (OperationCanceledException) { return []; }
-    }
-
-    private static Task Result(TestDevice device, Guid job, int? exitCode = 0, string output = "", string? error = null) =>
-        device.Client.PostAsync($"/agent/jobs/{job}/result", new JobResult(exitCode, output, false, error, 5), default);
-
-    private static Task Started(TestDevice device, Guid job) => device.Client.PostAsync($"/agent/jobs/{job}/started", new { }, default);
-
-    private async Task<Dictionary<string, int>> Counts(Guid job) =>
-        (await Get($"/api/jobs/{job}")).GetProperty("counts").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetInt32());
-
-    private async Task<HttpClient> SignedIn(string role)
-    {
-        var name = $"{role}-{Guid.NewGuid():N}"[..30];
-        (await server.Admin.PostAsJsonAsync("/api/users", new { username = name, password = ServerFixture.AdminPassword, role })).EnsureSuccessStatusCode();
-        var client = server.Browser();
-        (await client.PostAsJsonAsync("/api/auth/login", new { username = name, password = ServerFixture.AdminPassword })).EnsureSuccessStatusCode();
-        return client;
-    }
-
     // ---- Questions ----
 
     [Fact]
@@ -190,8 +137,8 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         TestDevice sent = await Device("CANCEL-1"), waiting = await Device("CANCEL-2");
         var id = await Action([sent, waiting]);
         Assert.Single(await Work(sent));
-        Assert.True((await server.Admin.PostAsync($"/api/jobs/{id}/cancel", null)).IsSuccessStatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await server.Admin.PostAsync($"/api/jobs/{id}/cancel", null)).StatusCode);
+        Assert.True((await Server.Admin.PostAsync($"/api/jobs/{id}/cancel", null)).IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Server.Admin.PostAsync($"/api/jobs/{id}/cancel", null)).StatusCode);
         Assert.Empty(await Work(waiting));
         var refused = await Assert.ThrowsAsync<HttpRequestException>(() => Started(sent, id));
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
@@ -207,7 +154,7 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         using var anonymous = new ServerClient(mine.Config.ServerUrl, mine.Config.ServerCaPem, null);
         await Assert.ThrowsAsync<RejectedException>(() => anonymous.PostAsync("/agent/work", new { }, default));
 
-        (await server.Admin.PostAsync($"/api/devices/{mine.Id}/revoke", null)).EnsureSuccessStatusCode();
+        (await Server.Admin.PostAsync($"/api/devices/{mine.Id}/revoke", null)).EnsureSuccessStatusCode();
         await Assert.ThrowsAsync<RejectedException>(() => mine.Client.PostAsync("/agent/work", new { }, default));
     }
 
@@ -226,7 +173,7 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         Assert.Equal(HttpStatusCode.Forbidden, (await operatorUser.PostAsJsonAsync("/api/scripts", new { kind = "Action", name = "mine", body = "1", timeoutSeconds = 60 })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/scripts?kind=Action")).StatusCode);
 
-        (await server.Admin.PostAsJsonAsync("/api/scripts", new { kind = "Action", name = "Saved one", body = "'saved'\n'two'", timeoutSeconds = 60 })).EnsureSuccessStatusCode();
+        (await Server.Admin.PostAsJsonAsync("/api/scripts", new { kind = "Action", name = "Saved one", body = "'saved'\n'two'", timeoutSeconds = 60 })).EnsureSuccessStatusCode();
         var scripts = await operatorUser.GetFromJsonAsync<JsonElement>("/api/scripts?kind=Action");
         var saved = scripts.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Saved one").GetProperty("id").GetString();
         var id = await Start(new { kind = "Action", scriptId = saved, target = Target(device), expectedDevices = 1 }, operatorUser);
@@ -246,7 +193,7 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         var device = await Device("CONFIRM-1");
         async Task<string> Refused(object target, int expected)
         {
-            var response = await server.Admin.PostAsJsonAsync("/api/jobs", new { kind = "Action", builtIn = "flush-dns", target, expectedDevices = expected });
+            var response = await Server.Admin.PostAsJsonAsync("/api/jobs", new { kind = "Action", builtIn = "flush-dns", target, expectedDevices = expected });
             Assert.False(response.IsSuccessStatusCode);
             return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()!;
         }
@@ -256,7 +203,7 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         Assert.Contains("needs a value", await Refused(new { rules = new[] { new { field = "Name", @operator = "Contains", value = " " } } }, 1));
         Assert.Contains("instead of 2", await Refused(Target(device), 2));
         Assert.Contains("No active devices", await Refused(new { deviceIds = new[] { Guid.NewGuid() } }, 0));
-        var pending = await ServerFixture.Enroll(await server.CreateKey(requireApproval: true), "CONFIRM-2");
+        var pending = await ServerFixture.Enroll(await Server.CreateKey(requireApproval: true), "CONFIRM-2");
         Assert.Contains("No active devices", await Refused(Target(pending), 1));
         await Assert.ThrowsAsync<RejectedException>(() => pending.Client.PostAsync("/agent/work", new { }, default));
     }
@@ -277,7 +224,7 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         });
         async Task<string[]> Match(params (string Field, string Operator, string Value)[] rules)
         {
-            var response = await server.Admin.PostAsJsonAsync("/api/targets/preview", new { target = new { rules = rules.Append(("Name", "Contains", "GRP")).Select(r => new { field = r.Item1, @operator = r.Item2, value = r.Item3 }) } });
+            var response = await Server.Admin.PostAsJsonAsync("/api/targets/preview", new { target = new { rules = rules.Append(("Name", "Contains", "GRP")).Select(r => new { field = r.Item1, @operator = r.Item2, value = r.Item3 }) } });
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             return [.. (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sample").EnumerateArray().Select(s => s.GetString()!).Order(StringComparer.Ordinal)];
         }
@@ -292,14 +239,14 @@ public sealed class JobTests(ServerFixture server) : IClassFixture<ServerFixture
         Assert.Equal(["GRP_A1"], await Match(("DirectoryGroup", "Is", "pilot")));
         Assert.Equal(["GRP-B1", "GRPXA2"], await Match(("Domain", "IsNot", "lab.local"))); // Unknown counts as different.
 
-        Assert.False((await server.Admin.PostAsJsonAsync("/api/groups", new { name = "Empty", rules = Array.Empty<object>() })).IsSuccessStatusCode);
-        var created = await server.Admin.PostAsJsonAsync("/api/groups", new { name = "Chosen", deviceIds = new[] { a.Id, c.Id } });
+        Assert.False((await Server.Admin.PostAsJsonAsync("/api/groups", new { name = "Empty", rules = Array.Empty<object>() })).IsSuccessStatusCode);
+        var created = await Server.Admin.PostAsJsonAsync("/api/groups", new { name = "Chosen", deviceIds = new[] { a.Id, c.Id } });
         var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
-        Assert.Equal(HttpStatusCode.Conflict, (await server.Admin.PostAsJsonAsync("/api/groups", new { name = "chosen", deviceIds = new[] { a.Id } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Server.Admin.PostAsJsonAsync("/api/groups", new { name = "chosen", deviceIds = new[] { a.Id } })).StatusCode);
         Assert.Equal(2, (await Get("/api/groups")).EnumerateArray().Single(g => g.GetProperty("id").GetGuid() == id).GetProperty("count").GetInt32());
         var job = await Start(new { kind = "Action", builtIn = "flush-dns", target = new { groupId = id }, expectedDevices = 2 });
         Assert.Equal("Group: Chosen", (await Get($"/api/jobs/{job}")).GetProperty("targetText").GetString());
-        (await server.Admin.DeleteAsync($"/api/groups/{id}")).EnsureSuccessStatusCode();
+        (await Server.Admin.DeleteAsync($"/api/groups/{id}")).EnsureSuccessStatusCode();
         Assert.Equal(2, (await Counts(job))["Waiting"]);
     }
 

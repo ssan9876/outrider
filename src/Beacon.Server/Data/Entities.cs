@@ -335,6 +335,16 @@ public sealed class Job
     /// <summary>The certificate that signed the orders. Kept here because it may be replaced while the job waits.</summary>
     public required string SignerPem { get; set; }
 
+    /// <summary>Set when scripts that are already running should end as well.</summary>
+    public DateTimeOffset? StopRequestedAt { get; set; }
+
+    /// <summary>It affects so many devices that a second administrator has to approve it. Until then nothing is signed or sent.</summary>
+    public bool AwaitingApproval { get; set; }
+    /// <summary>How long it stays open once approved.</summary>
+    public int OpenMinutes { get; set; }
+    public string? ApprovedBy { get; set; }
+    public DateTimeOffset? ApprovedAt { get; set; }
+
     // Deployments only.
     public Guid? PackageId { get; set; }
     /// <summary>The signed text sent to devices.</summary>
@@ -380,12 +390,25 @@ public sealed class JobDevice
     public string? Note { get; set; }
     public bool RestartNeeded { get; set; }
     public DateTimeOffset? SentAt { get; set; }
+    /// <summary>When the device was last told to end the running script.</summary>
+    public DateTimeOffset? StopSentAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
     public int? ExitCode { get; set; }
     public string? Output { get; set; }
     public bool Truncated { get; set; }
     public string? Error { get; set; }
     public long? DurationMs { get; set; }
+}
+
+/// <summary>What administrators can change in the console. One row.</summary>
+public sealed class ServerSettings
+{
+    public int Id { get; set; } = 1;
+    /// <summary>Finished questions, actions and deployments are deleted after this many days. Null keeps them.</summary>
+    public int? JobHistoryDays { get; set; } = 180;
+    public int? AuditDays { get; set; }
+    /// <summary>Scripts and deployments for at least this many devices need a second administrator. Null means never.</summary>
+    public int? ApprovalDevices { get; set; }
 }
 
 public sealed class AuditEntry

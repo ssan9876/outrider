@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { ago, api, bytes, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Role, type Script, type Target } from "./api";
+import { ago, api, bytes, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Role, type Script, type Target, type WaitingJob } from "./api";
 import { devices, NewGroup, PreviewNote, TargetPicker, usePreview } from "./Targets";
 import { Dialog, ErrorNote, Field, Form, PageHead, Pager } from "./ui";
 
@@ -14,7 +14,7 @@ const JobStatus = ({ status, question = false }: { status: string; question?: bo
 
 const open = (counts: Record<string, number>) => (counts.Waiting ?? 0) + (counts.Sent ?? 0) + (counts.Running ?? 0);
 const total = (counts: Record<string, number>) => Object.values(counts).reduce((a, b) => a + b, 0);
-const progress = (j: JobSummary): string => j.endedAt ? j.endReason ?? "Stopped" : scheduled(j) ? `Starts ${when(j.startsAt)}` : open(j.counts) === 0 ? (watching(j) ? "Watching for new devices" : "Finished")
+const progress = (j: JobSummary): string => j.endedAt ? j.endReason ?? "Stopped" : j.awaitingApproval ? (Date.parse(j.expiresAt) < Date.now() ? "Not approved in time" : "Waiting for approval") : scheduled(j) ? `Starts ${when(j.startsAt)}` : open(j.counts) === 0 ? (watching(j) ? "Watching for new devices" : "Finished")
   : Date.parse(j.expiresAt) < Date.now() ? "Waiting for last results" : "In progress";
 const scheduled = (j: JobSummary) => !j.endedAt && !!j.startsAt && Date.parse(j.startsAt) > Date.now();
 const watching = (j: JobSummary) => !j.endedAt && j.ongoing && Date.parse(j.expiresAt) > Date.now();
@@ -47,6 +47,16 @@ export function JobTable({ kind }: { kind: JobKind }) {
           <td>{((j.counts.Failed ?? 0) + (j.counts.NoResult ?? 0)).toLocaleString()}</td><td title={when(j.createdAt)}>{ago(j.createdAt)} by {j.createdBy}</td></tr>)}</tbody></table></div>)}
     {data && <Pager page={page} total={data.total} size={data.pageSize} go={p => setParams(old => { old.set("page", String(p)); return old; }, { replace: true })} />}
   </>;
+}
+
+/** Jobs that need a second administrator. */
+export function Approvals() {
+  const { data, error } = useApi<WaitingJob[]>("/approvals", 10);
+  return <><PageHead title="Jobs to approve" note="These affect many devices, so an administrator other than the one who started them has to agree." /><ErrorNote message={error} />
+    {data && (data.length === 0 ? <section className="panel empty"><p>Nothing is waiting for approval.</p></section> :
+      <div className="table-wrap"><table><thead><tr><th>Name</th><th>For</th><th>Devices</th><th>Requested</th><th>Approve before</th></tr></thead>
+        <tbody>{data.map(j => <tr key={j.id}><td><Link to={`${base(j.kind)}/${j.id}`}>{j.name}</Link></td><td className="wrap">{j.targetText}</td><td>{j.devices.toLocaleString()}{j.ongoing && " and later ones"}</td>
+          <td>{ago(j.createdAt)} by {j.createdBy}</td><td>{when(j.expiresAt)}</td></tr>)}</tbody></table></div>)}</>;
 }
 
 // ---- Starting ----
@@ -123,14 +133,20 @@ export function JobPage({ kind, role }: { kind: JobKind; role: Role }) {
   const [tab, setTab] = useState<"Answers" | "Devices">(question ? "Answers" : "Devices");
   const [status, setStatus] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [approving, setApproving] = useState(false);
   useEffect(() => { if (job) setLive(open(job.counts) > 0); }, [job]);
   if (!job) return <><Back kind={kind} /><PageHead title={heading[kind]} /><ErrorNote message={error} /></>;
   const all = total(job.counts);
+  const running = kind === "Action" && !job.stopRequestedAt ? (job.counts.Running ?? 0) : 0;
+  const pending = job.awaitingApproval && !job.endedAt && Date.parse(job.expiresAt) > Date.now();
+  const stoppable = !job.endedAt && ((job.counts.Waiting ?? 0) + (job.counts.Sent ?? 0) > 0 || watching(job));
   return <>
     <Back kind={kind} />
-    <PageHead title={job.name} note={<>{job.targetText}. {scheduled(job) ? "Created" : "Started"} {ago(job.createdAt).toLowerCase()} by {job.createdBy}. {progress(job)}{(progress(job) === "In progress" || watching(job)) && <>, open until {when(job.expiresAt)}</>}.</>}>
-      {operator && !job.endedAt && ((job.counts.Waiting ?? 0) + (job.counts.Sent ?? 0) > 0 || watching(job)) && <button onClick={() => setCancelling(true)}>Stop</button>}</PageHead>
+    <PageHead title={job.name} note={<>{job.targetText}. {scheduled(job) ? "Created" : "Started"} {ago(job.createdAt).toLowerCase()} by {job.createdBy}{job.approvedBy && `, approved by ${job.approvedBy}`}. {progress(job)}{(progress(job) === "In progress" || watching(job)) && <>, open until {when(job.expiresAt)}</>}.</>}>
+      {pending && role === "Administrator" && <button className="primary" onClick={() => setApproving(true)}>Approve</button>}
+      {operator && (stoppable || running > 0) && <button onClick={() => setCancelling(true)}>{pending ? "Decline" : "Stop"}</button>}</PageHead>
     <ErrorNote message={error} />
+    {pending && <p className="notice">Nothing has been sent yet. Another administrator than {job.createdBy} has to approve this before {when(job.expiresAt)}.</p>}
     <div className="counts" role="group" aria-label="Results">{Object.keys(statuses).filter(s => job.counts[s]).map(s =>
       <button key={s} aria-pressed={tab === "Devices" && status === s} onClick={() => { setTab("Devices"); setStatus(status === s && tab === "Devices" ? "" : s); }}>
         <strong>{job.counts[s].toLocaleString()}</strong><JobStatus status={s} question={question} /></button>)}</div>
@@ -145,9 +161,13 @@ export function JobPage({ kind, role }: { kind: JobKind; role: Role }) {
       <button role="tab" aria-selected={tab === "Devices"} onClick={() => { setTab("Devices"); setStatus(""); }}>Devices ({all.toLocaleString()})</button></div>}
     {tab === "Answers" ? <AnswerTable id={job.id} live={live} operator={operator} answered={job.counts.Succeeded ?? 0} />
       : <DeviceTable key={status} job={job} status={status} live={live} operator={operator} clear={() => setStatus("")} />}
-    {cancelling && <Dialog title={`Stop ${job.name}?`} close={() => setCancelling(false)}><p>{software ? "Devices that have not begun to install will not do so, even if they are downloading. Installations that are already running will finish."
-      : "Devices that have not started will not run it. Scripts that are already running will finish."}</p>
-      <Form label="Stop" cancel={() => setCancelling(false)} submit={async () => { await api(`/jobs/${job.id}/cancel`, "POST"); setCancelling(false); reload(); }}>{null}</Form></Dialog>}
+    {approving && <Dialog title={`Approve for ${devices(all)}?`} close={() => setApproving(false)}><p><strong>{job.name}</strong>, requested by {job.createdBy}. Target: {job.targetText}. Check the {job.script ? "script" : "command"} on this page first: it runs with full rights.</p>
+      <Form label="Approve" cancel={() => setApproving(false)} submit={async () => { await api(`/jobs/${job.id}/approve`, "POST"); setApproving(false); reload(); }}>{null}</Form></Dialog>}
+    {cancelling && <Dialog title={pending ? `Decline ${job.name}?` : `Stop ${job.name}?`} close={() => setCancelling(false)}><p>{pending ? "It will not run on any device." : software ? "Devices that have not begun to install will not do so, even if they are downloading. Installations that are already running will finish."
+      : stoppable ? "Devices that have not started will not run it." : "No further devices will start it."}</p>
+      <Form label={pending ? "Decline" : "Stop"} cancel={() => setCancelling(false)} submit={async f => { await api(`/jobs/${job.id}/cancel${f.get("running") ? "?running=true" : ""}`, "POST"); setCancelling(false); reload(); }}>
+        {running > 0 && <><label className="check"><input type="checkbox" name="running" defaultChecked={!stoppable} />Also end it on {devices(running)} where it is running now</label>
+          <p className="muted">Whatever the script has already changed stays changed. This needs agent 0.8.0; older agents let it finish.</p></>}</Form></Dialog>}
   </>;
 }
 

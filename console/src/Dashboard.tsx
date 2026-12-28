@@ -9,6 +9,7 @@ export function Dashboard({ admin }: { admin: boolean }) {
   const empty = data.total + data.pending === 0;
   const checks: Check[] = [
     { label: "Devices to approve", count: data.pending, to: "/devices?status=pending", kind: "warning" },
+    { label: "Jobs to approve", count: data.jobApprovals, to: "/approvals", kind: "warning" },
     { label: "App requests", count: data.appRequests, to: "/software?tab=requests", kind: "warning" },
     { label: "Under 10% disk free", count: data.lowDisk, to: "/devices?status=lowdisk", kind: "critical" },
     { label: "Failed actions, 7 days", count: data.failedActions, to: "/actions", kind: "critical" },

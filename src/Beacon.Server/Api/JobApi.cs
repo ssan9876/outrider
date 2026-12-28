@@ -197,15 +197,17 @@ public static class JobApi
             MaxConcurrent = question ? null : request.MaxConcurrent, StopAfterFailures = question ? null : request.StopAfterFailures, SignerPem = "",
         };
         db.AddAudit(http.Actor(), question ? "question.asked" : "action.started", name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}. {text}", http.ClientIp());
-        await jobs.CreateAsync(db, job, devices, http.RequestAborted);
+        await jobs.CreateAsync(db, job, devices, http.RequestAborted, approval: true);
         return Results.Ok(new { job.Id });
     }
 
-    private static async Task<IResult> Cancel(Guid id, BeaconDb db, JobService jobs, HttpContext http)
+    private static async Task<IResult> Cancel(Guid id, BeaconDb db, JobService jobs, HttpContext http, bool running = false)
     {
         if (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id) is not { } job) return Results.NotFound();
-        return await jobs.EndAsync(db, job, http.Actor(), $"Cancelled by {http.Actor()}", job.Kind switch { JobKind.Question => "question.cancelled", JobKind.Action => "action.cancelled", JobKind.Patching => "patching.cancelled", _ => "deployment.cancelled" }, http.ClientIp())
-            ? Results.NoContent() : AdminApi.Problem("It has already ended.", 409);
+        var ended = await jobs.EndAsync(db, job, http.Actor(), $"Cancelled by {http.Actor()}", job.Kind switch { JobKind.Question => "question.cancelled", JobKind.Action => "action.cancelled", JobKind.Patching => "patching.cancelled", _ => "deployment.cancelled" }, http.ClientIp());
+        // Also possible later, when someone first let the running scripts continue.
+        if (running) ended |= await jobs.StopRunningAsync(db, job, http.Actor(), http.ClientIp()) > 0;
+        return ended ? Results.NoContent() : AdminApi.Problem("It has already ended.", 409);
     }
 
     // ---- Reading ----
@@ -216,14 +218,14 @@ public static class JobApi
         var query = db.Jobs.AsNoTracking().Where(j => j.Kind == kind && (packageId == null || j.PackageId == packageId));
         var total = await query.CountAsync();
         var items = await query.OrderByDescending(j => j.CreatedAt).ThenBy(j => j.Id).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)
-            .Select(j => new { j.Id, j.Name, j.TargetText, j.CreatedAt, j.CreatedBy, j.StartsAt, j.ExpiresAt, j.EndedAt, j.EndReason, ongoing = j.TargetJson != null }).ToListAsync();
+            .Select(j => new { j.Id, j.Name, j.TargetText, j.CreatedAt, j.CreatedBy, j.StartsAt, j.ExpiresAt, j.EndedAt, j.EndReason, j.AwaitingApproval, ongoing = j.TargetJson != null }).ToListAsync();
         var ids = items.Select(i => i.Id).ToList();
         var counts = (await db.JobDevices.Where(t => ids.Contains(t.JobId)).GroupBy(t => new { t.JobId, t.Status })
             .Select(g => new { g.Key.JobId, g.Key.Status, Count = g.Count() }).ToListAsync()).ToLookup(c => c.JobId);
         return Results.Ok(new
         {
             total, page, pageSize = size,
-            items = items.Select(i => new { i.Id, i.Name, i.TargetText, i.CreatedAt, i.CreatedBy, i.StartsAt, i.ExpiresAt, i.EndedAt, i.EndReason, i.ongoing, counts = counts[i.Id].ToDictionary(c => c.Status, c => c.Count) }),
+            items = items.Select(i => new { i.Id, i.Name, i.TargetText, i.CreatedAt, i.CreatedBy, i.StartsAt, i.ExpiresAt, i.EndedAt, i.EndReason, i.AwaitingApproval, i.ongoing, counts = counts[i.Id].ToDictionary(c => c.Status, c => c.Count) }),
         });
     }
 
@@ -237,7 +239,7 @@ public static class JobApi
         return Results.Ok(new
         {
             j.Id, j.Kind, j.Name, script = CanOperate(http) ? j.Script : null, j.TimeoutSeconds, j.TargetText, j.CreatedAt, j.CreatedBy, j.ExpiresAt,
-            j.MaxConcurrent, j.StopAfterFailures, j.EndedAt, j.EndReason, counts,
+            j.MaxConcurrent, j.StopAfterFailures, j.EndedAt, j.EndReason, j.AwaitingApproval, j.OpenMinutes, j.ApprovedBy, j.StopRequestedAt, counts,
             j.PackageId, j.StartsAt, ongoing = j.TargetJson != null, j.Retries, j.RetryMinutes,
             patches = patches is null ? null : new { patches.Restart, patches.NoticeMinutes, updates },
             // A command can contain a license key.

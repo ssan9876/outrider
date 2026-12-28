@@ -142,7 +142,7 @@ public static class SoftwareApi
         if (job is null) return AdminApi.Problem(reason!, 409);
         (job.MaxConcurrent, job.StopAfterFailures, job.TargetJson) = (request.MaxConcurrent, request.StopAfterFailures, request.Ongoing ? JsonSerializer.Serialize(request.Target) : null);
         db.AddAudit(http.Actor(), "deployment.started", job.Name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}{(request.Ongoing ? " and later matches" : "")}. {text}", http.ClientIp());
-        await jobs.CreateAsync(db, job, devices, http.RequestAborted);
+        await jobs.CreateAsync(db, job, devices, http.RequestAborted, approval: true);
         return Results.Ok(new { job.Id });
     }
 

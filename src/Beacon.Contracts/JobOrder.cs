@@ -46,7 +46,8 @@ public sealed record JobOrder(Guid JobId, bool Question, string Script, int Time
     }
 }
 
-public sealed record WorkResponse(List<JobOrder> Jobs);
+/// <param name="Stop">Running scripts that should end now. Agents before 0.8 ignore it.</param>
+public sealed record WorkResponse(List<JobOrder> Jobs, List<Guid>? Stop = null);
 
 /// <param name="ExitCode">Null when the script did not finish by itself. Error then says why.</param>
 /// <param name="Succeeded">The device's own verdict for software, where other exit codes can also mean success. Null means: exit code 0.</param>
