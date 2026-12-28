@@ -38,6 +38,20 @@ public sealed class AgentUpdateTests(ServerFixture server) : JobTestBase(server)
         (await device.Client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(name, version, null, null, null, null, architecture, failure), default)).Update;
 
     [Fact]
+    public async Task A_failure_of_an_earlier_version_does_not_block_the_next_one()
+    {
+        await Release();
+        var device = await Device("UP-9");
+        await Settings(new { agentUpdates = true });
+        await Db(db => db.Devices.Where(d => d.Id == device.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.AgentUpdateVersion, "9.0.0").SetProperty(d => d.AgentUpdateError, "It failed.")));
+        Assert.NotNull(await CheckIn(device, "UP-9", "0.8.0"));
+        Assert.NotNull(await CheckIn(device, "UP-9", "0.8.0")); // The device was busy the first time, so it asks again.
+        Assert.Null(await CheckIn(device, "UP-9", "0.8.0", new AgentUpdateFailure(Newest, "Also failed.")));
+        Assert.Equal("Also failed.", await Db(db => db.Devices.Where(d => d.Id == device.Id).Select(d => d.AgentUpdateError).SingleAsync()));
+        await Settings(new { agentUpdates = false }); // The other test starts without it.
+    }
+
+    [Fact]
     public async Task Updates_go_to_the_test_group_first_and_stop_when_one_fails()
     {
         var folder = await Release();

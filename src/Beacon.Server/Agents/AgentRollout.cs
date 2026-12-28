@@ -75,7 +75,7 @@ public sealed class AgentRollout(ServerOptions options, CertificateAuthority ca)
             {
                 var since = now - OfferTime;
                 if (await db.Devices.CountAsync(d => d.AgentUpdateVersion == version && d.AgentUpdateError == null && d.AgentUpdateAt > since) >= AtOnce) return null;
-                (device.AgentUpdateVersion, device.AgentUpdateAt) = (version, now);
+                (device.AgentUpdateVersion, device.AgentUpdateError, device.AgentUpdateAt) = (version, null, now); // An error of an earlier version no longer counts.
                 await db.SaveChangesAsync();
             }
             finally { Turn.Release(); }

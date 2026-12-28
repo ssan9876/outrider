@@ -15,7 +15,12 @@ public sealed class Backups(ServerOptions options)
     private static readonly string[] Skipped = ["backups", "packages", "setup-token.txt"];
     private readonly SemaphoreSlim _turn = new(1, 1);
 
-    public string Folder => options.BackupFolder.Length > 0 ? options.BackupFolder : Path.Combine(options.DataDirectory, "backups");
+    /// <summary>On Windows a folder of our own inside the chosen one, because its permissions are closed to other people.</summary>
+    public string Folder => options.BackupFolder.Length == 0 ? Path.Combine(options.DataDirectory, "backups")
+        : OperatingSystem.IsWindows() && !IsShare(options.BackupFolder) ? Path.Combine(options.BackupFolder, "Outrider") : options.BackupFolder;
+
+    /// <summary>The service uses the computer's account on a share and cannot set permissions for that, so there the share's own permissions count.</summary>
+    private static bool IsShare(string path) => path.StartsWith(@"\\", StringComparison.Ordinal);
 
     public List<FileInfo> List() => !Directory.Exists(Folder) ? []
         : [.. new DirectoryInfo(Folder).EnumerateFiles(Prefix + "*" + Suffix).OrderByDescending(f => f.LastWriteTimeUtc)];
@@ -109,7 +114,7 @@ public sealed class Backups(ServerOptions options)
     }
 
     /// <summary>The files are named after their content, so one that exists is complete and current.</summary>
-    private static void CopyLibrary(string from, string to, bool remove)
+    private void CopyLibrary(string from, string to, bool remove)
     {
         if (!Directory.Exists(from)) return;
         CreatePrivate(to);
@@ -123,9 +128,21 @@ public sealed class Backups(ServerOptions options)
         if (remove) foreach (var file in new DirectoryInfo(to).EnumerateFiles().Where(f => !File.Exists(Path.Combine(from, f.Name)))) file.Delete();
     }
 
-    private static void CreatePrivate(string folder)
+    private void CreatePrivate(string folder)
     {
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder); // Inherits the protection of the data folder.
+        if (OperatingSystem.IsWindows())
+        {
+            // Folders inside the data folder and inside our own one inherit their protection. Ours would otherwise be open to every user of
+            // the server. It gets the data folder's permissions and not those of this account, because an administrator may run the command.
+            if (folder != Folder || options.BackupFolder.Length == 0 || IsShare(folder) || Directory.Exists(folder)) Directory.CreateDirectory(folder);
+            else
+            {
+                Directory.CreateDirectory(options.BackupFolder);
+                var security = new System.Security.AccessControl.DirectorySecurity();
+                security.SetSecurityDescriptorBinaryForm(new DirectoryInfo(options.DataDirectory).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access).GetSecurityDescriptorBinaryForm(), System.Security.AccessControl.AccessControlSections.Access);
+                new DirectoryInfo(folder).Create(security);
+            }
+        }
         else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 

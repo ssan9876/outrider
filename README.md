@@ -4,11 +4,12 @@ Device management for a LAN: one server, a browser console, and an agent that ri
 Ask every PC a question and get answers in seconds, run scripts, install software on chosen groups, and see hardware, software and patches at a glance.
 Inspired by Tanium's way of working. It is an independent project, not affiliated with or compatible with Tanium.
 
-> **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. There is no multi-factor
-> sign-in yet, the agent is not code-signed, and there has been no independent security review.
+> **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. The agent is
+> not code-signed, and there has been no independent security review.
 
-Built so far (phases 1 to 7 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
-imaging tools, Active Directory, live questions, actions, device groups, software deployment, Windows patching and a self-service portal.
+Built so far (phases 1 to 8 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+imaging tools, Active Directory, live questions, actions, device groups, software deployment, Windows patching, a self-service portal, sign-in with
+an authenticator app, second approval, alerts, reports, agent updates and backups.
 
 `beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
@@ -44,7 +45,22 @@ The second value is the name or IP address agents will use. Open `https://<serve
 from the server's data folder: `/var/lib/beacon` or `C:\ProgramData\Beacon\Server`.
 The browser warns about the certificate because the server creates its own.
 
-**Back up the data folder and the database.** Losing `certs/ca.key` means every device must enroll again.
+**Keep copies of the backups on another machine** (see [Backups](#backups)). Losing `certs/ca.key` means every device must enroll again.
+
+**Upgrade:** make a backup, run the install script again with the new files, and the server updates its database at the start. Going back to
+an older version needs the backup from before the upgrade.
+
+## Sign-in and roles
+- **Viewers** look, **operators** also run saved scripts, deploy and approve, and **administrators** also change settings, scripts and software.
+- Administrators and operators need an authenticator app, which they set up at their next sign-in. A browser can be remembered for 30 days.
+  Ten recovery codes help when the phone is lost, and another administrator can reset the app under **Users**. If nobody can sign in, run
+  `sudo -u beacon /opt/beacon/beacon-server reset-mfa <username>` on the server. For a test lab, `"RequireMfa": false` in the `Beacon`
+  section of `settings.json` makes the app optional.
+- **Limit viewers and operators to groups** under **Users**. They then see and manage only those devices. They cannot change groups, approve
+  devices or updates, or stop work that also covers other devices. Domain accounts appear there after their first sign-in and cover all devices until then.
+- **Second approval** (**Settings**, off by default): scripts and deployments from a chosen number of devices wait until a different administrator
+  approves them. It prevents mistakes, but not a dishonest administrator, who can change the setting or add an account. The audit log shows both.
+  Patching follows its own approvals and is not included.
 
 ## Add PCs
 1. In the console, open **Enrollment**, choose **Create install package** and extract the zip.
@@ -68,8 +84,9 @@ Windows Application event log. Uninstalling removes the device's key and setting
 - **Scripts** is the library. Viewers see results but no action output, operators run what is in the library, and only administrators write scripts.
 
 Agents need version 0.4 or later. Each order is signed for one device, expires, and runs at most once. If a PC stops in the middle,
-the result is reported as unknown and the script is not repeated. Stopping an action does not end scripts that are already running.
-Roles apply to all devices for now, and past results are kept indefinitely.
+the result is reported as unknown and the script is not repeated. When you stop an action, you can also end it where it is running now, together
+with programs it started (agent 0.8 or later). What the script already changed stays changed, and installers are never cut off.
+Results are kept for 180 days, which you can change in **Settings**. The audit log is kept unless you set a limit of at least a year.
 
 ## Software
 - **Software** is the library: an MSI, EXE, script or zip with its silent install command, an optional uninstall command, and a way to
@@ -120,6 +137,37 @@ How it works: the page is served on `localhost` by a program that runs as the us
 It talks to the agent through a named pipe that refuses callers from the network. Windows tells the agent who is asking, and the agent
 passes that to the server over its own certificate connection. The server trusts a PC about who is signed in to it, so a PC that has been taken over
 could request the apps offered to any user, but only for itself. PCs need agent 0.7.0 or later.
+
+## Alerts, reports and charts
+- **Alerts** are checked every five minutes: devices not seen for a long time, little disk space, approved updates that are overdue, failures, requests
+  that wait, locked accounts, and problems of the server itself. They close by themselves. **Settings** has the limits.
+- **Mail** goes out only about new problems, at most once an hour for each kind. A mail account's password is stored encrypted and needs STARTTLS.
+- **Reports** list devices, software, installations, patching and updates, for all devices or one group, and download as CSV.
+- The dashboard charts keep one count for each day, so they start on the day of the upgrade.
+
+## Agent updates
+Each server comes with its matching agent. **Settings > Agent updates** (off by default) lets agents replace themselves:
+- A test group goes first. The others follow after some days, and only if it worked everywhere in the test group. At most 25 devices update at once.
+- An agent accepts only a newer version, signed by its own server.
+- If the new agent cannot reach the server for five minutes while the old one can, the old one is put back and the device appears under **Settings** as failed.
+  A restart of the PC during those minutes ends this check, so a bad version would then stay.
+
+Agents older than 0.8.0 cannot do this. Update them once with a new install package.
+
+## Backups
+The server makes a backup every night and keeps 14, in `backups` in its data folder. **Settings > Backups** shows them and starts one by hand.
+A backup holds the database, the certificate authority and the settings, so **whoever has the file can take over your devices**. Library installers are
+stored next to it in `packages`; copy that folder too.
+
+This needs the PostgreSQL client tools (`pg_dump`, `pg_restore`), at least as new as the database server. Options in the `Beacon` section of `settings.json`:
+`BackupFolder`, `BackupsToKeep`, and `PostgresTools` for the tools' folder. On Linux the service may only write to its data folder, so another
+`BackupFolder` also needs `ReadWritePaths=<folder>` in `systemctl edit beacon-server`. On a network share, limit access to it yourself.
+
+To restore, install the same version or a newer one, stop the service, and run:
+- **Linux:** `sudo -u beacon /opt/beacon/beacon-server restore <file>`
+- **Windows**, as administrator: `beacon-server.exe restore <file>` in the program folder
+
+The current state is saved first, and this server keeps its own `settings.json`. Then start the service again.
 
 ## Active Directory (optional)
 Outrider only reads from the domain, over secure LDAP (port 636). In the domain, create:
