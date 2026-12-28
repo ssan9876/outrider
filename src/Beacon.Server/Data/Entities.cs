@@ -4,6 +4,8 @@ namespace Beacon.Server.Data;
 
 public enum UserRole { Viewer, Operator, Administrator }
 public enum DeviceStatus { Pending, Active, Revoked }
+/// <summary>Scripts, software and updates are made for one of these and never reach the other.</summary>
+public enum DevicePlatform { Windows, Linux }
 
 public sealed class User
 {
@@ -58,6 +60,7 @@ public sealed class Device
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public required string Hostname { get; set; }
     public DeviceStatus Status { get; set; }
+    public DevicePlatform Platform { get; set; }
     public string? HardwareId { get; set; }
     public required string CertThumbprint { get; set; }
     /// <summary>Issued by a renewal but not used yet. The old certificate works until this one is seen.</summary>
@@ -308,6 +311,7 @@ public sealed class SavedScript
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public JobKind Kind { get; set; }
+    public DevicePlatform Platform { get; set; }
     public required string Name { get; set; }
     public string Description { get; set; } = "";
     public required string Body { get; set; }
@@ -324,6 +328,7 @@ public sealed class Job
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public JobKind Kind { get; set; }
+    public DevicePlatform Platform { get; set; }
     public required string Name { get; set; }
     public required string Script { get; set; }
     public int TimeoutSeconds { get; set; }

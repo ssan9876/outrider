@@ -202,9 +202,9 @@ public sealed class JobTests(ServerFixture server) : JobTestBase(server), IClass
         Assert.Contains("between 1 and 20 rules", await Refused(new { rules = Array.Empty<object>() }, 1));
         Assert.Contains("needs a value", await Refused(new { rules = new[] { new { field = "Name", @operator = "Contains", value = " " } } }, 1));
         Assert.Contains("instead of 2", await Refused(Target(device), 2));
-        Assert.Contains("No active devices", await Refused(new { deviceIds = new[] { Guid.NewGuid() } }, 0));
+        Assert.Contains("No active Windows devices", await Refused(new { deviceIds = new[] { Guid.NewGuid() } }, 0));
         var pending = await ServerFixture.Enroll(await Server.CreateKey(requireApproval: true), "CONFIRM-2");
-        Assert.Contains("No active devices", await Refused(Target(pending), 1));
+        Assert.Contains("No active Windows devices", await Refused(Target(pending), 1));
         await Assert.ThrowsAsync<RejectedException>(() => pending.Client.PostAsync("/agent/work", new { }, default));
     }
 

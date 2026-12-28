@@ -1,0 +1,17 @@
+[Unit]
+Description=Outrider agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/opt/outrider-agent/bin/outrider-agent
+Restart=always
+RestartSec=10
+# Tells only the agent to stop and ends the rest after it. Otherwise it would see its own helpers end first and report failures.
+KillMode=mixed
+# Scripts expect a normal environment.
+Environment=HOME=/root LANG=C.UTF-8
+
+[Install]
+WantedBy=multi-user.target

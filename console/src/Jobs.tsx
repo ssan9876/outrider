@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { ago, api, bytes, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Role, type Script, type Target, type WaitingJob } from "./api";
+import { ago, api, bytes, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Platform, type Role, type Script, type Target, type WaitingJob } from "./api";
 import { devices, NewGroup, PreviewNote, TargetPicker, usePreview } from "./Targets";
 import { Dialog, ErrorNote, Field, Form, Limited, PageHead, Pager } from "./ui";
 
@@ -71,12 +71,15 @@ export function NewJob({ kind, role }: { kind: JobKind; role: Role }) {
   const [scriptId, setScriptId] = useState("");
   const [target, setTarget] = useState<Target>();
   const [confirm, setConfirm] = useState<{ name: string; count: number; text: string; request: object }>();
-  const preview = usePreview(target);
   const script = scripts?.find(s => s.id === scriptId);
-  const typing = scriptId === "typed";
+  const typing = scriptId.startsWith("typed-");
+  const platform = typing ? scriptId.slice(6) as Platform : script?.platform;
+  const preview = usePreview(target, undefined, platform);
   const count = preview.data?.count ?? 0;
   const start = async (request: object) => navigate(`${base(kind)}/${(await api<{ id: string }>("/jobs", "POST", request)).id}`, { replace: true });
-  const options = (builtIn: boolean) => scripts?.filter(s => s.builtIn === builtIn).map(s => <option key={s.id} value={s.id}>{s.name}</option>);
+  // The system is part of the choice, because each script works on one of them.
+  const options = (builtIn: boolean) => (["Windows", "Linux"] as const).filter(p => scripts?.some(s => s.builtIn === builtIn && s.platform === p)).map(p =>
+    <optgroup key={p} label={`${builtIn ? "Built in" : "Your own"}, ${p}`}>{scripts!.filter(s => s.builtIn === builtIn && s.platform === p).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>);
   return <>
     <Link className="back" to={base(kind)}>{question ? "Questions" : "Actions"}</Link>
     <PageHead title={question ? "Ask a question" : "New action"} />
@@ -85,7 +88,7 @@ export function NewJob({ kind, role }: { kind: JobKind; role: Role }) {
       const number = (name: string) => f.get(name) ? Number(f.get(name)) : undefined;
       const request = {
         kind, target, expectedDevices: count, expiresMinutes: number("expires"), maxConcurrent: number("maxConcurrent"), stopAfterFailures: number("stopAfterFailures"),
-        ...(typing ? { name: f.get("name"), script: f.get("script"), timeoutSeconds: number("timeout") } : script!.builtIn ? { builtIn: script!.id } : { scriptId: script!.id }),
+        ...(typing ? { platform, name: f.get("name"), script: f.get("script"), timeoutSeconds: number("timeout") } : script!.builtIn ? { builtIn: script!.id } : { scriptId: script!.id }),
       };
       if (question) await start(request);
       else setConfirm({ name: typing ? String(f.get("name")) : script!.name, count, text: preview.data!.text, request });
@@ -93,12 +96,11 @@ export function NewJob({ kind, role }: { kind: JobKind; role: Role }) {
       <section className="panel"><h2>{question ? "Question" : "Script"}</h2>
         <select aria-label={question ? "Question" : "Script"} value={scriptId} onChange={e => setScriptId(e.target.value)}>
           <option value="">{question ? "Choose a question" : "Choose a script"}</option>
-          {scripts?.some(s => !s.builtIn) && <optgroup label="Your own">{options(false)}</optgroup>}
-          <optgroup label="Built in">{options(true)}</optgroup>
-          {admin && <optgroup label="Other"><option value="typed">Write one now</option></optgroup>}</select>
+          {options(false)}{options(true)}
+          {admin && <optgroup label="Write one now"><option value="typed-Windows">PowerShell for Windows</option><option value="typed-Linux">Shell script for Linux</option></optgroup>}</select>
         {script && <><p className="muted after">{script.description}</p><details><summary>Show the script</summary><pre>{script.body}</pre></details></>}
-        {typing && <div className="after"><ScriptFields question={question} /></div>}</section>
-      <section className="panel"><h2>Devices</h2><TargetPicker groups initial={seed} change={setTarget} /><PreviewNote preview={preview} /></section>
+        {typing && <div className="after"><ScriptFields question={question} platform={platform!} /></div>}</section>
+      <section className="panel"><h2>Devices</h2><TargetPicker groups initial={seed} change={setTarget} /><PreviewNote preview={preview} platform={platform} /></section>
       <section className="panel"><h2>{question ? "Time" : "Limits"}</h2>
         <Field label="Keep it open for" hint="Offline devices receive it if they come back within this time. The list of devices is fixed when you start.">
           <select name="expires" defaultValue={60}>{lifetimes.map(([m, label]) => <option key={m} value={m}>{label}</option>)}</select></Field>
@@ -112,12 +114,13 @@ export function NewJob({ kind, role }: { kind: JobKind; role: Role }) {
   </>;
 }
 
-function ScriptFields({ question, script }: { question: boolean; script?: Script }) {
+function ScriptFields({ question, platform, script }: { question: boolean; platform: Platform; script?: Script }) {
+  const linux = platform === "Linux", runs = linux ? "Runs as root in bash, or in the program named in a first line such as #!/usr/bin/python3" : "Runs as SYSTEM in Windows PowerShell 5.1";
   return <>
     <div className="pair"><Field label="Name"><input name="name" required maxLength={100} defaultValue={script?.name} /></Field>
       <Field label="Time limit (seconds)"><input name="timeout" type="number" min={5} max={question ? 300 : 14400} required defaultValue={script?.timeoutSeconds ?? (question ? 60 : 600)} /></Field></div>
-    <Field label="PowerShell script" hint={question ? "Print one short answer per line. Devices with the same line are counted together. Runs as SYSTEM in Windows PowerShell 5.1, so only read, never change anything."
-      : "Runs as SYSTEM in Windows PowerShell 5.1. Exit code 0 means success."}>
+    <Field label={linux ? "Shell script" : "PowerShell script"} hint={question ? `Print one short answer per line. Devices with the same line are counted together. ${runs}. Only read, never change anything.`
+      : `${runs}. Exit code 0 means success.`}>
       <textarea name="script" required maxLength={100000} rows={12} spellCheck={false} defaultValue={script?.body} /></Field>
   </>;
 }
@@ -263,6 +266,7 @@ export function Scripts({ admin }: { admin: boolean }) {
   const { data, error, reload } = useApi<Script[]>(`/scripts?kind=${kind}`);
   const [editing, setEditing] = useState<Script | "new">();
   const [deleting, setDeleting] = useState<Script>();
+  const [system, setSystem] = useState<Platform>("Windows");
   const script = editing === "new" ? undefined : editing;
   const close = () => setEditing(undefined);
   return <>
@@ -271,8 +275,8 @@ export function Scripts({ admin }: { admin: boolean }) {
     <div className="tabs" role="tablist">{(["Action", "Question"] as const).map(k => <button key={k} role="tab" aria-selected={k === kind} onClick={() => setParams({ kind: k }, { replace: true })}>
       {k === "Action" ? "For actions" : "For questions"}</button>)}</div>
     <ErrorNote message={error} />
-    {data && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Description</th><th>Time limit</th><th>Source</th><th /></tr></thead>
-      <tbody>{data.map(s => <tr key={s.id}><td>{s.name}</td><td className="wrap">{s.description}</td><td>{duration(s.timeoutSeconds * 1000)}</td>
+    {data && <div className="table-wrap"><table><thead><tr><th>Name</th><th>System</th><th>Description</th><th>Time limit</th><th>Source</th><th /></tr></thead>
+      <tbody>{data.map(s => <tr key={s.id}><td>{s.name}</td><td>{s.platform}</td><td className="wrap">{s.description}</td><td>{duration(s.timeoutSeconds * 1000)}</td>
         <td>{s.builtIn ? "Built in" : `${s.updatedBy}, ${ago(s.updatedAt).toLowerCase()}`}</td>
         <td className="row-actions"><button className="quiet" onClick={() => setEditing(s)}>{admin && !s.builtIn ? "Edit" : "View"}</button>
           {admin && !s.builtIn && <button className="quiet" onClick={() => setDeleting(s)}>Delete</button>}</td></tr>)}</tbody></table></div>}
@@ -281,9 +285,10 @@ export function Scripts({ admin }: { admin: boolean }) {
       <Dialog wide title={script ? `Edit ${script.name}` : question ? "New question" : "New script"} close={close}>
         <Form label="Save" cancel={close} submit={async f => {
           await api(script ? `/scripts/${script.id}` : "/scripts", script ? "PUT" : "POST",
-            { kind, name: f.get("name"), description: f.get("description"), body: f.get("script"), timeoutSeconds: Number(f.get("timeout")) });
+            { kind, platform: script?.platform ?? system, name: f.get("name"), description: f.get("description"), body: f.get("script"), timeoutSeconds: Number(f.get("timeout")) });
           close(); reload();
-        }}><Field label="Description"><input name="description" maxLength={300} defaultValue={script?.description} /></Field><ScriptFields question={question} script={script} /></Form></Dialog>)}
+        }}><Field label="Description"><input name="description" maxLength={300} defaultValue={script?.description} /></Field>{!script && <Field label="For"><select value={system} onChange={e => setSystem(e.target.value as Platform)}><option>Windows</option><option>Linux</option></select></Field>}
+          <ScriptFields question={question} platform={script?.platform ?? system} script={script} /></Form></Dialog>)}
     {deleting && <Dialog title={`Delete ${deleting.name}?`} close={() => setDeleting(undefined)}><p>It can no longer be chosen. Past results keep their own copy of the script.</p>
       <Form label="Delete" cancel={() => setDeleting(undefined)} submit={async () => { await api(`/scripts/${deleting.id}`, "DELETE"); setDeleting(undefined); reload(); }}>{null}</Form></Dialog>}
   </>;

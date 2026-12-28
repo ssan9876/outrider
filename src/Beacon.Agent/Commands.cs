@@ -1,7 +1,5 @@
-using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.ServiceProcess;
 using System.Text.Json;
 using Beacon.Contracts;
 
@@ -26,28 +24,28 @@ public static class Commands
         if (image && string.IsNullOrEmpty(next.EnrollmentKey))
             throw new InvalidDataException("Image mode needs a configuration file that still has its enrollment key.");
 
-        using var service = StopService();
+        var start = Platform.StopService();
         var current = store.LoadConfig();
         if (image || store.LoadState() is null || current is null || Thumbprint(current.ServerCaPem) != authority) store.Reset();
         if (image)
         {
-            var seal = new ImageSeal(InventoryCollector.HardwareId(), WindowsIdentityInfo.MachineSid());
+            var seal = new ImageSeal(InventoryCollector.HardwareId(), Platform.MachineId());
             store.SaveSeal(seal);
             Console.WriteLine("Sealed for imaging. The agent will enroll on PCs deployed from this image, not on this one.");
             if (seal.HardwareId is null)
-                Console.WriteLine("Warning: this PC has no usable hardware ID. Run sysprep /generalize before capturing, or run 'beacon-agent unseal' on each deployed PC.");
+                Console.WriteLine(Platform.SealWarning);
         }
         else store.ClearSeal();
         store.SaveConfig(next);
-        StartService(service);
+        start?.Invoke();
         return 0;
     }
 
     public static int Unseal(AgentStore store)
     {
-        using var service = StopService();
+        var start = Platform.StopService();
         store.ClearSeal();
-        StartService(service);
+        start?.Invoke();
         Console.WriteLine("Unsealed. The agent will enroll now.");
         return 0;
     }
@@ -68,31 +66,5 @@ public static class Commands
     {
         using var cert = X509Certificate2.CreateFromPem(pem);
         return cert.GetCertHashString(HashAlgorithmName.SHA256);
-    }
-
-    private static ServiceController? StopService()
-    {
-        var service = new ServiceController(ServiceName);
-        try
-        {
-            if (service.Status != ServiceControllerStatus.Stopped)
-            {
-                if (service.Status != ServiceControllerStatus.StopPending) service.Stop();
-                service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(60));
-            }
-            return service;
-        }
-        catch (InvalidOperationException e) when (e.InnerException is Win32Exception { NativeErrorCode: 1060 })
-        {
-            service.Dispose(); // Not installed as a service, as in development.
-            return null;
-        }
-    }
-
-    private static void StartService(ServiceController? service)
-    {
-        if (service is null) return;
-        service.Start();
-        service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(60));
     }
 }

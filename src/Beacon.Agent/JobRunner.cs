@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using Beacon.Contracts;
 using Microsoft.Extensions.Logging;
@@ -12,7 +11,7 @@ namespace Beacon.Agent;
 /// it starts. That way none runs twice, even after a crash or when the server sends it again, and no result is lost.
 /// </summary>
 /// <param name="softwareChanged">Called after an installation, so that the inventory is updated soon.</param>
-public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> connect, WindowsUpdater updater, ILogger log, Action softwareChanged)
+public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> connect, SystemUpdater updater, ILogger log, Action softwareChanged)
 {
     /// <summary>Result is null while the script runs. Reported entries stay until the order can no longer be valid.</summary>
     /// <param name="Preparing">Software only: nothing has been installed yet, so the attempt is not used up.</param>
@@ -30,7 +29,7 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
     public async Task RunAsync(CancellationToken stop)
     {
         Directory.CreateDirectory(_directory);
-        foreach (var script in Directory.EnumerateFiles(_directory, "*.ps1")) TryDelete(script);
+        foreach (var script in Directory.EnumerateFiles(_directory, "*" + Platform.ScriptExtension)) TryDelete(script);
         SoftwareInstaller.CleanUp(SoftwareDirectory);
         foreach (var (path, entry) in Entries().Where(e => e.Entry.Result is null))
             Save(path, entry with { Result = entry.Preparing ? new JobResult(null, "", false, null, 0, Requeue: true)
@@ -142,14 +141,13 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
             return;
         }
 
-        var script = Path.Combine(_directory, $"{order.JobId}.ps1");
+        var script = Path.Combine(_directory, order.JobId + Platform.ScriptExtension);
         JobResult result;
         using var cancel = new CancellationTokenSource();
         if (!order.Question) _scripts[order.JobId] = cancel;
         try
         {
-            // Windows PowerShell reads a file as UTF-8 only when it starts with a byte order mark.
-            await File.WriteAllTextAsync(script, order.Script, new UTF8Encoding(true), stop);
+            await File.WriteAllTextAsync(script, order.Script, Platform.ScriptEncoding, stop);
             result = await ScriptRunner.RunAsync(script, order.TimeoutSeconds, order.Question ? JobResult.MaxQuestionOutput : JobResult.MaxActionOutput, stop, cancel.Token);
         }
         catch (Exception e) when (!stop.IsCancellationRequested) { result = new JobResult(null, "", false, $"The script could not run: {e.Message}", 0); }

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Beacon.Agent/Beacon.Agent.csproj" />
+    <Project Path="src/Beacon.Agent.Linux/Beacon.Agent.Linux.csproj" />
     <Project Path="src/Beacon.Contracts/Beacon.Contracts.csproj" />
     <Project Path="src/Beacon.Server/Beacon.Server.csproj" />
   </Folder>

@@ -224,6 +224,12 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<DateTimeOffset?>("PatchScanAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Windows");
+
                     b.Property<bool>("RestartPending")
                         .HasColumnType("boolean");
 
@@ -585,6 +591,12 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("Patches")
                         .HasColumnType("text");
 
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Windows");
+
                     b.Property<int>("Retries")
                         .HasColumnType("integer");
 
@@ -893,6 +905,12 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Windows");
 
                     b.Property<int>("TimeoutSeconds")
                         .HasColumnType("integer");

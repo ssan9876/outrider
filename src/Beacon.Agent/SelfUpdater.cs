@@ -1,8 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.ServiceProcess;
 using Beacon.Contracts;
-using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging;
 
 namespace Beacon.Agent;
@@ -14,11 +11,10 @@ public sealed record UpdateState(string Version, string Program, DateTimeOffset 
 /// Replaces the agent with a newer one. Installing stops this service, so a copy of the current program does the work from outside.
 /// It stays until the new agent has checked in, and puts the old one back if that does not happen.
 /// </summary>
-public sealed class SelfUpdater(AgentStore store, ILogger log)
+public sealed partial class SelfUpdater(AgentStore store, ILogger log)
 {
     private static readonly TimeSpan MaxDuration = TimeSpan.FromHours(2);
     private Task _task = Task.CompletedTask;
-    public static string Architecture { get; } = RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
 
     // ---- In the service ----
 
@@ -48,7 +44,7 @@ public sealed class SelfUpdater(AgentStore store, ILogger log)
     /// <param name="pause">Stops new work. Returns false while something is still running.</param>
     public void Consider(AgentUpdate? offer, Func<ServerClient> connect, Func<bool> pause, Action resume, CancellationToken stop)
     {
-        if (offer is null || !_task.IsCompleted || !WindowsServiceHelpers.IsWindowsService()) return;
+        if (offer is null || !_task.IsCompleted || !IsService) return;
         _task = Task.Run(async () =>
         {
             try { await RunAsync(offer, connect, pause, resume, stop); }
@@ -75,7 +71,7 @@ public sealed class SelfUpdater(AgentStore store, ILogger log)
             File.Copy(Environment.ProcessPath!, files.Previous, overwrite: true);
             File.Delete(files.Healthy);
             files.Save(new UpdateState(offer.Version, Environment.ProcessPath!, DateTimeOffset.UtcNow));
-            using var process = Process.Start(new ProcessStartInfo(files.Previous, ["apply-update", "--data-dir", store.Directory]) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = files.Directory })!;
+            using var process = Process.Start(Copy(files, store))!;
             await process.WaitForExitAsync(stop); // Normally this service is stopped first. If not, the update has failed.
             if (files.Load() is { Error: null } state) files.Save(state with { Error = $"The update ended unexpectedly (exit code {process.ExitCode})." });
         }
@@ -107,28 +103,6 @@ public sealed class SelfUpdater(AgentStore store, ILogger log)
         return error is null ? 0 : 1;
     }
 
-    private static async Task<string?> InstallAsync(UpdateFiles files, UpdateState state)
-    {
-        // The self-service page of a signed-in person runs from the same file, which Windows could then not replace.
-        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(state.Program)))
-            using (process)
-                try { if (process.SessionId != 0) process.Kill(); }
-                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        for (var attempt = 1; ; attempt++)
-        {
-            using var installer = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"),
-                ["/i", files.Installer, "/qn", "/norestart", "/l*v", Path.Combine(files.Directory, "install.log")]) { UseShellExecute = false, CreateNoWindow = true })!;
-            await installer.WaitForExitAsync();
-            if (installer.ExitCode == 1618 && attempt < 20) // Another installation is running.
-            {
-                await Task.Delay(TimeSpan.FromSeconds(30));
-                continue;
-            }
-            if (installer.ExitCode is not (0 or 3010 or 1641)) return $"The installer ended with exit code {installer.ExitCode}. The previous version stays.";
-            return FileVersionInfo.GetVersionInfo(state.Program).ProductVersion == state.Version ? null : "Windows was still using the old program. The new one takes over after a restart.";
-        }
-    }
-
     private static async Task<bool> ConnectsAsync(AgentStore store)
     {
         try
@@ -140,43 +114,14 @@ public sealed class SelfUpdater(AgentStore store, ILogger log)
         }
         catch (Exception e) when (e is HttpRequestException or RejectedException or OperationCanceledException or IOException) { return false; }
     }
-
-    private static async Task RestoreAsync(UpdateFiles files, UpdateState state)
-    {
-        try
-        {
-            using var service = new ServiceController(Commands.ServiceName);
-            if (service.Status is not (ServiceControllerStatus.Stopped or ServiceControllerStatus.StopPending)) service.Stop();
-            service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(45));
-        }
-        catch (Exception e) when (e is InvalidOperationException or System.ServiceProcess.TimeoutException) { }
-        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(state.Program)))
-            using (process)
-                try { process.Kill(); process.WaitForExit(10_000); }
-                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        for (var attempt = 1; ; attempt++)
-            try { File.Copy(files.Previous, state.Program, overwrite: true); return; }
-            catch (Exception e) when (attempt < 20 && e is IOException or UnauthorizedAccessException) { await Task.Delay(1000); }
-    }
-
-    private static void StartService()
-    {
-        try
-        {
-            using var service = new ServiceController(Commands.ServiceName);
-            if (service.Status == ServiceControllerStatus.Stopped) service.Start();
-            service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(60));
-        }
-        catch (Exception e) when (e is InvalidOperationException or System.ServiceProcess.TimeoutException) { }
-    }
 }
 
 public sealed class UpdateFiles
 {
     public string Directory { get; }
-    public string Installer => Path.Combine(Directory, "agent.msi");
+    public string Installer => Path.Combine(Directory, SelfUpdater.InstallerName);
     /// <summary>The program that was running before. It is also the copy that installs.</summary>
-    public string Previous => Path.Combine(Directory, "previous-agent.exe");
+    public string Previous => SelfUpdater.PreviousProgram(Directory);
     public string Healthy => Path.Combine(Directory, "healthy.txt");
     private string StatePath => Path.Combine(Directory, "update.json");
 
@@ -200,7 +145,7 @@ public sealed class UpdateFiles
     {
         if (!System.IO.Directory.Exists(Directory)) return;
         File.Delete(StatePath);
-        foreach (var file in System.IO.Directory.EnumerateFiles(Directory).Where(f => !f.EndsWith("install.log", StringComparison.Ordinal)))
+        foreach (var file in System.IO.Directory.EnumerateFiles(Directory).Where(f => !f.EndsWith("install.log", StringComparison.Ordinal)).Append(Previous))
             try { File.Delete(file); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // The copy is still running. It goes at the next check-in.
     }

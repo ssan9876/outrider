@@ -12,7 +12,9 @@ public sealed record AgentConfig
 }
 
 public sealed record EnrollRequest(
-    string EnrollmentKey, string CsrPem, string Hostname, string? HardwareId, string? OsName, string AgentVersion);
+    string EnrollmentKey, string CsrPem, string Hostname, string? HardwareId, string? OsName, string AgentVersion,
+    // "Linux", or missing for Windows.
+    string? Platform = null);
 
 public sealed record EnrollResponse(Guid DeviceId, string CertificatePem);
 
@@ -30,7 +32,7 @@ public sealed record CheckInRequest(
     // Sent here as well as in the inventory, because a device waiting for approval may not send inventory yet.
     string? Domain = null,
     // From agents that can replace themselves.
-    string? Architecture = null, AgentUpdateFailure? UpdateFailure = null);
+    string? Architecture = null, AgentUpdateFailure? UpdateFailure = null, string? Platform = null);
 
 /// <param name="ManageUpdates">Windows should not install updates by itself on this PC, because an administrator decides about them here.</param>
 /// <param name="DeviceId">The record this device belongs to. It changes when an administrator merges two records.</param>

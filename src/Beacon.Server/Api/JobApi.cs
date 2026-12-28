@@ -8,15 +8,15 @@ using Microsoft.EntityFrameworkCore;
 namespace Beacon.Server.Api;
 
 public sealed record GroupRequest(string Name, string? Description, List<Guid>? DeviceIds, List<GroupRule>? Rules);
-public sealed record ScriptRequest(JobKind Kind, string Name, string? Description, string Body, int TimeoutSeconds);
+public sealed record ScriptRequest(JobKind Kind, string Name, string? Description, string Body, int TimeoutSeconds, DevicePlatform Platform = DevicePlatform.Windows);
 /// <param name="Software">Installing software needs a newer agent than running a script.</param>
-public sealed record PreviewRequest(TargetSpec Target, bool Software = false, bool Patches = false, bool Portal = false);
+public sealed record PreviewRequest(TargetSpec Target, bool Software = false, bool Patches = false, bool Portal = false, DevicePlatform? Platform = null);
 /// <summary>
 /// The script is a saved one (ScriptId), a built-in one (BuiltIn), or typed (Script, administrators only). ExpectedDevices is the
 /// number the person saw and confirmed; if the target has changed since then, nothing starts.
 /// </summary>
 public sealed record StartRequest(JobKind Kind, Guid? ScriptId, string? BuiltIn, string? Name, string? Script, int? TimeoutSeconds, TargetSpec Target,
-    int ExpectedDevices, int ExpiresMinutes = 60, int? MaxConcurrent = null, int? StopAfterFailures = null);
+    int ExpectedDevices, int ExpiresMinutes = 60, int? MaxConcurrent = null, int? StopAfterFailures = null, DevicePlatform Platform = DevicePlatform.Windows);
 
 /// <summary>
 /// Device groups, saved scripts, questions and actions. Viewers can read questions and see how actions went. Operators ask
@@ -97,7 +97,7 @@ public static class JobApi
 
     private static async Task<IResult> Preview(PreviewRequest request, BeaconDb db, ServerOptions options)
     {
-        var (devices, text, problem) = await Targeting.ResolveAsync(db, request.Target);
+        var (devices, text, problem) = await Targeting.ResolveAsync(db, request.Target, request.Software || request.Patches || request.Portal ? DevicePlatform.Windows : request.Platform);
         if (problem is not null) return AdminApi.Problem(problem);
         var cutoff = DateTimeOffset.UtcNow - options.OnlineWindow;
         var found = await devices!.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.AgentVersion, online = d.LastSeenAt > cutoff }).ToListAsync();
@@ -116,24 +116,25 @@ public static class JobApi
     {
         var saved = await db.Scripts.AsNoTracking().Where(s => s.Kind == kind).ToListAsync();
         return Results.Ok(BuiltIn.All.Where(b => b.Kind == kind)
-            .Select(b => new { id = b.Key, builtIn = true, b.Name, b.Description, b.Body, b.TimeoutSeconds, updatedAt = (DateTimeOffset?)null, updatedBy = (string?)null })
-            .Concat(saved.Select(s => new { id = s.Id.ToString(), builtIn = false, s.Name, s.Description, s.Body, s.TimeoutSeconds, updatedAt = (DateTimeOffset?)s.UpdatedAt, updatedBy = (string?)s.UpdatedBy }))
+            .Select(b => new { id = b.Key, builtIn = true, b.Platform, b.Name, b.Description, b.Body, b.TimeoutSeconds, updatedAt = (DateTimeOffset?)null, updatedBy = (string?)null })
+            .Concat(saved.Select(s => new { id = s.Id.ToString(), builtIn = false, s.Platform, s.Name, s.Description, s.Body, s.TimeoutSeconds, updatedAt = (DateTimeOffset?)s.UpdatedAt, updatedBy = (string?)s.UpdatedBy }))
             .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase));
     }
 
     private static async Task<IResult> SaveScript(Guid? id, ScriptRequest request, BeaconDb db, HttpContext http)
     {
         if (request.Kind is not (JobKind.Question or JobKind.Action)) return AdminApi.Problem("Unknown kind.");
+        if (!Enum.IsDefined(request.Platform)) return AdminApi.Problem("Unknown system.");
         if (AgentApi.Clean(request.Name, 100) is not { } name) return AdminApi.Problem("Enter a name.");
         if (CheckScript(request.Kind, request.Body, request.TimeoutSeconds) is { } problem) return AdminApi.Problem(problem);
-        if (BuiltIn.All.Any(b => b.Kind == request.Kind && b.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-            || await db.Scripts.AnyAsync(s => s.Id != id && s.Kind == request.Kind && s.Name.ToLower() == name.ToLower()))
+        if (BuiltIn.All.Any(b => b.Kind == request.Kind && b.Platform == request.Platform && b.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            || await db.Scripts.AnyAsync(s => s.Id != id && s.Kind == request.Kind && s.Platform == request.Platform && s.Name.ToLower() == name.ToLower()))
             return AdminApi.Problem("This name is already in use.", 409);
         var script = id is null ? null : await db.Scripts.FindAsync(id);
         if (id is not null && script is null) return Results.NotFound();
-        if (script is null) db.Scripts.Add(script = new SavedScript { Kind = request.Kind, Name = name, Body = "" });
-        if (script.Kind != request.Kind) return AdminApi.Problem("The kind of a script cannot change.", 409);
-        (script.Name, script.Description, script.Body, script.TimeoutSeconds) = (name, AgentApi.Clean(request.Description, 300) ?? "", Normal(request.Body), request.TimeoutSeconds);
+        if (script is null) db.Scripts.Add(script = new SavedScript { Kind = request.Kind, Platform = request.Platform, Name = name, Body = "" });
+        if (script.Kind != request.Kind || script.Platform != request.Platform) return AdminApi.Problem("The kind and system of a script cannot change.", 409);
+        (script.Name, script.Description, script.Body, script.TimeoutSeconds) = (name, AgentApi.Clean(request.Description, 300) ?? "", Normal(request.Body, request.Platform), request.TimeoutSeconds);
         (script.UpdatedAt, script.UpdatedBy) = (DateTimeOffset.UtcNow, http.Actor());
         db.AddAudit(http.Actor(), id is null ? "script.created" : "script.updated", name, ip: http.ClientIp());
         await db.SaveChangesAsync();
@@ -155,25 +156,27 @@ public static class JobApi
         : kind == JobKind.Question && timeout is < 5 or > 300 ? "A sensor's time limit must be between 5 and 300 seconds."
         : timeout is < 5 or > 14_400 ? "The time limit must be between 5 seconds and 4 hours." : null;
 
-    private static string Normal(string body) => body.Replace("\0", "").ReplaceLineEndings("\r\n");
+    private static string Normal(string body, DevicePlatform platform) => body.Replace("\0", "").ReplaceLineEndings(platform == DevicePlatform.Linux ? "\n" : "\r\n");
 
     // ---- Starting and stopping ----
 
     private static async Task<IResult> Start(StartRequest request, BeaconDb db, JobService jobs, HttpContext http)
     {
         if (request.Kind is not (JobKind.Question or JobKind.Action)) return AdminApi.Problem("Unknown kind.");
+        if (!Enum.IsDefined(request.Platform)) return AdminApi.Problem("Unknown system.");
         string name, body;
         int timeout;
+        var platform = request.Platform;
         if (request.ScriptId is { } scriptId)
         {
             if (await db.Scripts.AsNoTracking().SingleOrDefaultAsync(s => s.Id == scriptId && s.Kind == request.Kind) is not { } saved)
                 return AdminApi.Problem("That script no longer exists.", 404);
-            (name, body, timeout) = (saved.Name, saved.Body, saved.TimeoutSeconds);
+            (name, body, timeout, platform) = (saved.Name, saved.Body, saved.TimeoutSeconds, saved.Platform);
         }
         else if (request.BuiltIn is { } key)
         {
             if (BuiltIn.All.FirstOrDefault(b => b.Key == key && b.Kind == request.Kind) is not { } builtIn) return AdminApi.Problem("That script no longer exists.", 404);
-            (name, body, timeout) = (builtIn.Name, builtIn.Body, builtIn.TimeoutSeconds);
+            (name, body, timeout, platform) = (builtIn.Name, builtIn.Body, builtIn.TimeoutSeconds, builtIn.Platform);
         }
         else
         {
@@ -184,10 +187,10 @@ public static class JobApi
         if (request.ExpiresMinutes is < 5 or > 30 * 24 * 60) return AdminApi.Problem("Devices can be given between 5 minutes and 30 days.");
         if (request.MaxConcurrent is < 1 or > 10_000 || request.StopAfterFailures is < 1 or > 10_000) return AdminApi.Problem("Limits must be between 1 and 10,000.");
 
-        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target);
+        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target, platform);
         if (problem is not null) return AdminApi.Problem(problem);
         var devices = (await found!.Select(d => new { d.Id, d.Hostname }).ToListAsync()).Select(d => (d.Id, d.Hostname)).ToList();
-        if (devices.Count == 0) return AdminApi.Problem("No active devices match.", 409);
+        if (devices.Count == 0) return AdminApi.Problem($"No active {platform} devices match.", 409);
         if (devices.Count != request.ExpectedDevices)
             return AdminApi.Problem($"The selection now matches {devices.Count:N0} devices instead of {request.ExpectedDevices:N0}. Check it and confirm again.", 409);
 
@@ -195,7 +198,7 @@ public static class JobApi
         var question = request.Kind == JobKind.Question;
         var job = new Job
         {
-            Kind = request.Kind, Name = name, Script = Normal(body), TimeoutSeconds = timeout, TargetText = text, CreatedAt = now, CreatedBy = http.Actor(),
+            Kind = request.Kind, Platform = platform, Name = name, Script = Normal(body, platform), TimeoutSeconds = timeout, TargetText = text, CreatedAt = now, CreatedBy = http.Actor(),
             ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(now.AddMinutes(request.ExpiresMinutes).ToUnixTimeSeconds()),
             MaxConcurrent = question ? null : request.MaxConcurrent, StopAfterFailures = question ? null : request.StopAfterFailures, SignerPem = "",
         };
@@ -244,7 +247,7 @@ public static class JobApi
         var updates = patches is null ? null : await db.Updates.AsNoTracking().Where(u => patches.Updates.Contains(u.Id)).OrderBy(u => u.Title).Select(u => new { u.Id, u.Title }).ToListAsync();
         return Results.Ok(new
         {
-            j.Id, j.Kind, j.Name, script = CanOperate(http) ? j.Script : null, j.TimeoutSeconds, j.TargetText, j.CreatedAt, j.CreatedBy, j.ExpiresAt,
+            j.Id, j.Kind, j.Platform, j.Name, script = CanOperate(http) ? j.Script : null, j.TimeoutSeconds, j.TargetText, j.CreatedAt, j.CreatedBy, j.ExpiresAt,
             j.MaxConcurrent, j.StopAfterFailures, j.EndedAt, j.EndReason, j.AwaitingApproval, j.OpenMinutes, j.ApprovedBy, j.StopRequestedAt, counts,
             j.PackageId, j.StartsAt, ongoing = j.TargetJson != null, j.Retries, j.RetryMinutes,
             patches = patches is null ? null : new { patches.Restart, patches.NoticeMinutes, updates },

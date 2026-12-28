@@ -42,6 +42,10 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
         b.Entity<PortalRequest>().HasQueryFilter(x => !Limited || Scope.Contains(x.DeviceId));
         b.Entity<JobDevice>().HasQueryFilter(x => !Limited || Scope.Contains(x.DeviceId));
         b.Entity<Job>().HasQueryFilter(x => !Limited || Set<JobDevice>().Any(t => t.JobId == x.Id && Scope.Contains(t.DeviceId)));
+        // What exists already is for Windows.
+        b.Entity<Device>().Property(x => x.Platform).HasConversion<string>().HasDefaultValue(DevicePlatform.Windows);
+        b.Entity<SavedScript>().Property(x => x.Platform).HasConversion<string>().HasDefaultValue(DevicePlatform.Windows);
+        b.Entity<Job>().Property(x => x.Platform).HasConversion<string>().HasDefaultValue(DevicePlatform.Windows);
         b.Entity<User>(e =>
         {
             e.HasIndex(x => x.NormalizedUsername).IsUnique();

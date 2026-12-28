@@ -15,8 +15,9 @@ export function Enrollment() {
   const [revoking, setRevoking] = useState<EnrollmentKey>();
   const state = (k: EnrollmentKey) => k.revokedAt ? "Revoked" : Date.parse(k.expiresAt) < Date.now() ? "Expired" : k.useCount >= k.maxUses ? "Used up" : "Active";
   const architectures = options?.architectures ?? [];
+  const kinds: Record<string, string> = { x64: "Windows, Intel and AMD (x64)", arm64: "Windows, Arm (arm64)", "linux-x64": "Linux, Intel and AMD (x64)", "linux-arm64": "Linux, Arm (arm64)" };
   return <>
-    <PageHead title="Enrollment" note="An install package adds the agent to new PCs. Each package has its own key, which you can revoke here.">
+    <PageHead title="Enrollment" note="An install package adds the agent to new devices. Each package has its own key, which you can revoke here.">
       <button onClick={() => setCreating("key")}>Create key only</button>
       <button className="primary" disabled={!architectures.length} onClick={() => setCreating("package")}>Create install package</button></PageHead>
     <ErrorNote message={error ?? optionsError} />
@@ -32,11 +33,15 @@ export function Enrollment() {
         name: f.get("name"), maxUses: Number(f.get("maxUses")), validDays: Number(f.get("validDays")),
         requireApproval: f.get("requireApproval") === "on", approveFromDirectory: f.get("approveFromDirectory") === "on", tags: String(f.get("tags")).split(","),
       };
-      if (creating === "package") await download("/packages", { ...key, architectures: f.getAll("architecture") }, "beacon-agent-package.zip").finally(reload);
+      if (creating === "package") {
+        const chosen = f.getAll("architecture").map(String);
+        const linux = chosen.length > 0 && chosen.every(a => a.startsWith("linux"));
+        await download("/packages", { ...key, architectures: chosen }, linux ? "outrider-agent-linux.tar.gz" : "beacon-agent-package.zip").finally(reload);
+      }
       else { setConfig(await api<object>("/enrollment-keys", "POST", key)); reload(); }
       close();
     }}>
-      {creating === "package" && <p className="muted">The zip works with any imaging tool: run <code>install.cmd</code> as administrator. For use inside an image, run <code>install.cmd /image</code>.</p>}
+      {creating === "package" && <p className="muted">It works with any imaging tool. On Windows, run <code>install.cmd</code> as administrator. On Linux, run <code>sh install.sh</code> as root. To put the agent inside an image, add <code>/image</code> or <code>--image</code>.</p>}
       <Field label="Name"><input name="name" required maxLength={100} autoFocus placeholder="Accounting PCs" /></Field>
       <div className="pair"><Field label="Device limit"><input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></Field>
         <Field label="Valid for (days)"><input name="validDays" type="number" min={1} max={365} defaultValue={7} required /></Field></div>
@@ -44,8 +49,8 @@ export function Enrollment() {
       <label className="check"><input type="checkbox" name="requireApproval" checked={approval} onChange={e => setApproval(e.target.checked)} />Require approval for each device</label>
       {approval && directory?.connected && <><label className="check"><input type="checkbox" name="approveFromDirectory" />Approve automatically if the PC is in {directory.domain}</label>
         <p className="muted">The PC's name has to match an enabled computer account that no other device uses. Names can be faked, so keep the device limit and lifetime low.</p></>}
-      {creating === "package" && <fieldset><legend>Processor types</legend>{architectures.map(a => <label className="check" key={a}>
-        <input type="checkbox" name="architecture" value={a} defaultChecked={a === "x64" || architectures.length === 1} />{a === "x64" ? "Intel and AMD (x64)" : "Arm (arm64)"}</label>)}
+      {creating === "package" && <fieldset><legend>Systems</legend>{architectures.map(a => <label className="check" key={a}>
+        <input type="checkbox" name="architecture" value={a} defaultChecked={a === "x64" || architectures.length === 1} />{kinds[a] ?? a}</label>)}
         <small className="muted">Agent version {options?.agentVersion}</small></fieldset>}
     </Form></Dialog>}
     {config && <Dialog title="Download the agent configuration" close={() => setConfig(undefined)}>

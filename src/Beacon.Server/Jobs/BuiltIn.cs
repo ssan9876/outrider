@@ -3,7 +3,7 @@ using Beacon.Server.Data;
 namespace Beacon.Server.Jobs;
 
 /// <summary>Scripts that come with the server. Each line a sensor prints is one answer.</summary>
-public sealed record BuiltIn(string Key, JobKind Kind, string Name, string Description, string Body, int TimeoutSeconds = 60)
+public sealed record BuiltIn(string Key, JobKind Kind, string Name, string Description, string Body, int TimeoutSeconds = 60, DevicePlatform Platform = DevicePlatform.Windows)
 {
     public static readonly IReadOnlyList<BuiltIn> All =
     [
@@ -96,5 +96,66 @@ public sealed record BuiltIn(string Key, JobKind Kind, string Name, string Descr
             shutdown.exe /a
             exit $LASTEXITCODE
             """),
+        .. Linux(),
     ];
+
+    private static IEnumerable<BuiltIn> Linux()
+    {
+        BuiltIn Question(string key, string name, string description, string body) => new("linux-" + key, JobKind.Question, name, description, body, Platform: DevicePlatform.Linux);
+        BuiltIn Action(string key, string name, string description, string body, int seconds = 60) => new("linux-" + key, JobKind.Action, name, description, body, seconds, DevicePlatform.Linux);
+        return
+        [
+            Question("disk-space", "Free disk space", "Free space on each disk",
+                """df -hlP -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs | awk 'NR > 1 { print $6 " " $4 " free of " $2 }'"""),
+            Question("pending-restart", "Restart needed", "Whether updates are waiting for a restart",
+                """
+                if [ -f /run/reboot-required ] || [ -f /var/run/reboot-required ]; then echo Yes
+                elif command -v needs-restarting >/dev/null; then needs-restarting -r >/dev/null 2>&1 && echo No || echo Yes
+                elif [ -d "/lib/modules/$(uname -r)" ] || [ -f /run/systemd/container ]; then echo No
+                else echo 'Yes, for a new kernel'; fi
+                """),
+            Question("uptime", "Days since last restart", "Full days since the system started", """awk '{ print int($1 / 86400) " days" }' /proc/uptime"""),
+            Question("version", "Distribution and kernel", "Name, version and running kernel", """. /etc/os-release; echo "$PRETTY_NAME, kernel $(uname -r)" """.Trim()),
+            Question("updates", "Available updates", "Number of packages that could be updated, from the system's last check",
+                """
+                if command -v apt-get >/dev/null; then echo "$(apt-get -s -o Debug::NoLocking=true dist-upgrade | grep -c '^Inst')"
+                elif command -v dnf >/dev/null; then dnf -q -C check-update 2>/dev/null | awk 'NF == 3 { n++ } END { print n + 0 }'
+                elif command -v checkupdates >/dev/null; then checkupdates 2>/dev/null | wc -l
+                else echo Unknown; fi
+                """),
+            Question("signed-in", "Signed-in people", "Who has an open session", """who | awk '{ print $1 }' | sort -u | grep . || echo Nobody"""),
+            Question("admins", "Accounts with sudo", "Members of the sudo and wheel groups", """getent group sudo wheel | cut -d: -f4 | tr , '\n' | sort -u | grep . || echo None"""),
+            Question("processes", "Running programs", "Names of all running processes", "ps -eo comm= | grep -v '^kworker' | sort -u"),
+            Question("failed-services", "Failed services", "Services that systemd reports as failed", """systemctl list-units --failed --plain --no-legend | awk '{ print $1 }' | grep . || echo None"""),
+            Question("ports", "Open ports", "Ports on which programs accept connections from the network",
+                """ss -Hltn | awk '{ print $4 }' | grep -v -e '^127\.' -e '^\[::1\]' | sed 's/.*://' | sort -nu | grep . || echo None"""),
+            Question("firewall", "Firewall", "Whether ufw, firewalld or nftables is active",
+                """
+                if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then echo 'On (ufw)'
+                elif systemctl is-active --quiet firewalld; then echo 'On (firewalld)'
+                elif command -v nft >/dev/null && nft list ruleset 2>/dev/null | grep -q 'hook input'; then echo 'On (nftables)'
+                else echo Off; fi
+                """),
+            Question("root-login", "SSH sign-in as root", "The setting of the SSH server",
+                """if command -v sshd >/dev/null || [ -x /usr/sbin/sshd ]; then PATH=$PATH:/usr/sbin sshd -T 2>/dev/null | awk '$1 == "permitrootlogin" { print $2; found = 1 } END { if (!found) print "Unknown" }'; else echo 'No SSH server'; fi"""),
+
+            Action("refresh-packages", "Refresh the package lists", "Asks the system's package sources what is new. Installs nothing",
+                """
+                if command -v apt-get >/dev/null; then apt-get update
+                elif command -v dnf >/dev/null; then dnf makecache
+                elif command -v zypper >/dev/null; then zypper --non-interactive refresh
+                else echo 'No known package manager.' >&2; exit 1; fi
+                """, 600),
+            Action("clean-packages", "Clean the package cache", "Deletes downloaded package files to free disk space",
+                """
+                if command -v apt-get >/dev/null; then apt-get clean
+                elif command -v dnf >/dev/null; then dnf clean packages
+                elif command -v zypper >/dev/null; then zypper --non-interactive clean
+                else echo 'No known package manager.' >&2; exit 1; fi && df -h /var
+                """, 300),
+            Action("trim-journal", "Trim the system log", "Keeps the newest 200 MB of the journal", "journalctl --vacuum-size=200M", 300),
+            Action("restart", "Restart in 5 minutes", "Warns people in a terminal, then restarts. Unsaved work is lost", """shutdown -r +5 "Your administrator scheduled a restart in 5 minutes. Please save your work." """.Trim()),
+            Action("cancel-restart", "Cancel a planned restart", "Stops a restart that is still counting down", "shutdown -c && echo 'No restart is planned.'"),
+        ];
+    }
 }

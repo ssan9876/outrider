@@ -20,7 +20,10 @@ public sealed class AgentRollout(ServerOptions options, CertificateAuthority ca)
     private static readonly TimeSpan OfferTime = TimeSpan.FromMinutes(30);
     private static readonly SemaphoreSlim Turn = new(1, 1);
 
-    public string Path(string architecture) => System.IO.Path.Combine(options.AgentsFolder, $"beacon-agent-{architecture}.msi");
+    public static readonly string[] Architectures = ["x64", "arm64", "linux-x64", "linux-arm64"];
+    public static bool IsLinux(string architecture) => architecture.StartsWith("linux-", StringComparison.Ordinal);
+    /// <summary>An MSI for Windows. For Linux it is the program itself.</summary>
+    public string Path(string architecture) => System.IO.Path.Combine(options.AgentsFolder, IsLinux(architecture) ? $"outrider-agent-{architecture}" : $"beacon-agent-{architecture}.msi");
 
     public string? Version => _version ??= System.IO.Path.Combine(options.AgentsFolder, "version.txt") is var file && File.Exists(file) ? File.ReadAllText(file).Trim() : null;
     private string? _version;
@@ -28,7 +31,7 @@ public sealed class AgentRollout(ServerOptions options, CertificateAuthority ca)
     private readonly Dictionary<string, (string Sha256, long Size)> _files = [];
     private (string Sha256, long Size)? Installer(string architecture)
     {
-        if (architecture is not ("x64" or "arm64")) return null;
+        if (!Architectures.Contains(architecture)) return null;
         lock (_files)
         {
             if (_files.TryGetValue(architecture, out var known)) return known;

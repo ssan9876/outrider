@@ -4,27 +4,15 @@ using Beacon.Contracts;
 
 namespace Beacon.Agent;
 
-/// <summary>Runs one PowerShell script or command as the service account and collects what it prints.</summary>
-public static class ScriptRunner
+/// <summary>Runs one script or command as the service account and collects what it prints.</summary>
+public static partial class ScriptRunner
 {
-    /// <summary>-File passes on the script's exit code.</summary>
-    public static Task<JobResult> RunAsync(string scriptPath, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel = default) => RunCommandAsync(
-        $"\"{Environment.SystemDirectory}\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"",
-        Environment.SystemDirectory, timeoutSeconds, maxOutput, stop, cancel);
-
     /// <param name="stop">The service is stopping.</param>
     /// <param name="cancel">An administrator wants the script to end.</param>
-    public static async Task<JobResult> RunCommandAsync(string command, string folder, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel = default)
+    private static async Task<JobResult> RunAsync(ProcessStartInfo start, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel)
     {
-        var system = Environment.SystemDirectory;
-        // Windows PowerShell writes in the console's code page, so that is switched to UTF-8 first.
-        var start = new ProcessStartInfo(Path.Combine(system, "cmd.exe"),
-            $"/d /s /c \"\"{system}\\chcp.com\" 65001 >nul & {command}\"")
-        {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false),
-        };
+        (start.UseShellExecute, start.CreateNoWindow, start.RedirectStandardInput, start.RedirectStandardOutput, start.RedirectStandardError) = (false, true, true, true, true);
+        start.StandardOutputEncoding = start.StandardErrorEncoding = new UTF8Encoding(false);
         // The service is a single-file program; its own runtime settings must not leak into scripts that start .NET programs.
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
 
@@ -41,7 +29,7 @@ public static class ScriptRunner
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
             error = cancel.IsCancellationRequested ? "Stopped by an administrator while it was running." : $"Stopped after {timeoutSeconds} seconds, its time limit.";
-            process.Kill(entireProcessTree: true);
+            KillAll(process);
             await process.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(10), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
         // A program the script left running can keep the output open for ever, so this does not wait for long.

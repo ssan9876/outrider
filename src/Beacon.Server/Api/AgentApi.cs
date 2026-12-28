@@ -69,6 +69,7 @@ public static class AgentApi
         {
             Id = id,
             Hostname = hostname,
+            Platform = PlatformOf(request.Platform),
             HardwareId = Clean(request.HardwareId, 200),
             OsName = Clean(request.OsName, 200),
             AgentVersion = Clean(request.AgentVersion, 50) ?? "",
@@ -87,12 +88,16 @@ public static class AgentApi
         return Results.Ok(new EnrollResponse(id, pem));
     }
 
+    /// <summary>Windows agents do not send it.</summary>
+    private static DevicePlatform PlatformOf(string? name) => name == nameof(DevicePlatform.Linux) ? DevicePlatform.Linux : DevicePlatform.Windows;
+
     private static async Task<IResult> CheckIn(CheckInRequest request, BeaconDb db, ServerOptions options, AgentRollout agents, HttpContext http)
     {
         var device = await Authenticate(http, db);
         if (device is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
         device.LastSeenAt = DateTimeOffset.UtcNow;
         device.LastIp = http.ClientIp();
+        device.Platform = PlatformOf(request.Platform);
         device.Hostname = Clean(request.Hostname, 255) ?? device.Hostname;
         device.AgentVersion = Clean(request.AgentVersion, 50) ?? "";
         device.BootTime = request.BootTime?.ToUniversalTime();
@@ -109,7 +114,7 @@ public static class AgentApi
     private static async Task<IResult> UpdateFile(string architecture, BeaconDb db, AgentRollout agents, SoftwareFiles files, HttpContext http)
     {
         if (await Authenticate(http, db) is not { Status: DeviceStatus.Active }) return Results.StatusCode(StatusCodes.Status403Forbidden);
-        if (architecture is not ("x64" or "arm64") || !File.Exists(agents.Path(architecture))) return Results.NotFound();
+        if (!AgentRollout.Architectures.Contains(architecture) || !File.Exists(agents.Path(architecture))) return Results.NotFound();
         if (files.OpenPathForDevice(agents.Path(architecture)) is { } stream) return Results.Stream(stream, "application/octet-stream", enableRangeProcessing: true);
         http.Response.Headers.RetryAfter = "20";
         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);

@@ -291,7 +291,7 @@ public static class AdminApi
         var items = await query.OrderBy(d => d.Hostname).ThenBy(d => d.Id).Skip((Math.Clamp(page, 1, 100_000) - 1) * size).Take(size)
             .Select(d => new
             {
-                d.Id, d.Hostname, d.Status, online = d.LastSeenAt > cutoff, d.LastSeenAt, d.OsName, d.OsVersion,
+                d.Id, d.Hostname, d.Status, online = d.LastSeenAt > cutoff, d.LastSeenAt, d.Platform, d.OsName, d.OsVersion,
                 d.LoggedOnUser, d.LastIp, d.Tags, d.AgentVersion, d.LowestDiskFreePercent,
                 duplicate = d.HardwareId != null && db.Devices.Any(o => o.Id != d.Id && o.HardwareId == d.HardwareId && o.Status != DeviceStatus.Revoked),
             }).ToListAsync();
@@ -309,7 +309,7 @@ public static class AdminApi
             .Select(c => new { c.Name, c.Container, c.Enabled, c.LastLogonAt, c.Groups }).FirstOrDefaultAsync();
         return Results.Ok(new
         {
-            directory, d.Id, d.Hostname, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
+            directory, d.Id, d.Hostname, d.Platform, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
             d.EnrolledWith, d.BootTime, d.LastIp, d.LoggedOnUser, d.OsName, d.OsVersion, d.OsBuild, d.Architecture, d.Domain,
             d.Manufacturer, d.Model, d.SerialNumber, d.HardwareId, d.AgentVersion, d.AgentUpdateError, d.AgentUpdateVersion, d.Tags, d.InventoryAt, duplicates,
             inventory = d.InventoryJson is null ? null : JsonSerializer.Deserialize<Inventory>(d.InventoryJson, JsonSerializerOptions.Web),
@@ -364,6 +364,7 @@ public static class AdminApi
         older.NextCertThumbprint = newer.NextCertThumbprint;
         older.Status = DeviceStatus.Active;
         older.Hostname = newer.Hostname;
+        older.Platform = newer.Platform;
         older.AgentVersion = newer.AgentVersion;
         older.EnrolledWith = newer.EnrolledWith;
         older.LastSeenAt = newer.LastSeenAt;

@@ -47,7 +47,7 @@ public sealed class PortalService(DirectoryService directory, JobService jobs, S
             var target = package.OfferTargetJson ?? "";
             if (!matches.TryGetValue(target, out var match))
             {
-                var (found, _, _) = await Targeting.ResolveAsync(db, target.Length == 0 ? null : JsonSerializer.Deserialize<TargetSpec>(target));
+                var (found, _, _) = await Targeting.ResolveAsync(db, target.Length == 0 ? null : JsonSerializer.Deserialize<TargetSpec>(target), DevicePlatform.Windows);
                 matches[target] = match = found is not null && await found.AnyAsync(d => d.Id == device.Id, cancel);
             }
             if (match) visible.Add(package);

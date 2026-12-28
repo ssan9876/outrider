@@ -155,13 +155,13 @@ public static class MonitoringApi
             .GroupBy(x => x.DeviceId).Select(g => new { g.Key, All = g.Count(), Security = g.Count(x => x.Security), Approved = g.Count(x => x.Approved) }).ToDictionaryAsync(g => g.Key);
         var failed = await db.DevicePatches.Where(p => p.Error != null).GroupBy(p => p.DeviceId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
         var rings = await db.Rings.ToDictionaryAsync(r => r.Id, r => r.Name);
-        var rows = (await devices.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.RingId, d.PatchScanAt, d.RestartPending, d.PatchManager }).ToListAsync()).Select(d =>
+        var rows = (await devices.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.Platform, d.RingId, d.PatchScanAt, d.RestartPending, d.PatchManager }).ToListAsync()).Select(d =>
         {
             var m = missing.GetValueOrDefault(d.Id);
-            return new { d.Hostname, d.PatchScanAt, d.RestartPending, d.PatchManager, ring = d.RingId is { } id ? rings.GetValueOrDefault(id) : null, missing = m?.All ?? 0, security = m?.Security ?? 0, approved = m?.Approved ?? 0, failed = failed.GetValueOrDefault(d.Id) };
+            return new { d.Hostname, d.Platform, d.PatchScanAt, d.RestartPending, d.PatchManager, ring = d.RingId is { } id ? rings.GetValueOrDefault(id) : null, missing = m?.All ?? 0, security = m?.Security ?? 0, approved = m?.Approved ?? 0, failed = failed.GetValueOrDefault(d.Id) };
         });
         return new(["Device", "State", "Ring", "Missing security updates", "Missing updates", "Approved and still missing", "Failed", "Restart needed", "Last check (UTC)", "Managed by"],
-            [.. rows.Select(d => new object?[] { d.Hostname, d.PatchScanAt is null ? "Not checked yet" : d.security > 0 ? "Missing security updates" : d.RestartPending ? "Restart needed" : d.missing > 0 ? "Missing other updates" : "Up to date",
+            [.. rows.Select(d => new object?[] { d.Hostname, d.Platform == DevicePlatform.Linux ? "Linux, not covered" : d.PatchScanAt is null ? "Not checked yet" : d.security > 0 ? "Missing security updates" : d.RestartPending ? "Restart needed" : d.missing > 0 ? "Missing other updates" : "Up to date",
                 d.ring, d.security, d.missing, d.approved, d.failed, d.RestartPending, d.PatchScanAt, d.PatchManager })]);
     }
 

@@ -11,6 +11,6 @@ public sealed record ImageSeal(string? HardwareId, string? MachineSid)
     public string? ReleaseReason(string? hardwareId, string? machineSid, bool setupFinished) =>
         !setupFinished ? null
         : HardwareId is not null && hardwareId is not null && HardwareId != hardwareId ? "this is different hardware"
-        : MachineSid is not null && machineSid is not null && MachineSid != machineSid ? "Windows was generalized"
+        : MachineSid is not null && machineSid is not null && MachineSid != machineSid ? "the system was generalized"
         : null;
 }

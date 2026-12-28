@@ -132,7 +132,7 @@ public static class PatchApi
         foreach (var r in await db.Rings.AsNoTracking().OrderBy(r => r.Position).ThenBy(r => r.Id).ToListAsync())
         {
             var target = JsonSerializer.Deserialize<TargetSpec>(r.TargetJson);
-            var (_, text, problem) = await Targeting.ResolveAsync(db, target);
+            var (_, text, problem) = await Targeting.ResolveAsync(db, target, null);
             var usable = PatchService.Usable(db, r.Id);
             var approvedIds = await db.Approvals.Where(a => a.RingId == r.Id && db.Updates.Any(u => u.Id == a.UpdateId && !u.Declined)).Select(a => a.UpdateId).ToListAsync();
             var approved = db.DevicePatches.Where(p => approvedIds.Contains(p.UpdateId) && usable.Any(d => d.Id == p.DeviceId));
@@ -157,7 +157,7 @@ public static class PatchApi
     private static async Task<IResult> SaveRing(Guid? id, RingRequest r, BeaconDb db, HttpContext http)
     {
         if (AgentApi.Clean(r.Name, 100) is not { } name) return AdminApi.Problem("Enter a name.");
-        var (_, text, problem) = await Targeting.ResolveAsync(db, r.Target);
+        var (_, text, problem) = await Targeting.ResolveAsync(db, r.Target, null);
         if (problem is not null) return AdminApi.Problem(problem);
         if (r.Days is not { Count: > 0 } || r.Days.Any(d => d is < 0 or > 6)) return AdminApi.Problem("Choose at least one day for the maintenance window.");
         if (r.StartMinute is < 0 or > 1439 || r.DurationMinutes is < 60 or > 1440) return AdminApi.Problem("The maintenance window must last between 1 and 24 hours.");
@@ -227,7 +227,7 @@ public static class PatchApi
     /// <summary>Asks devices to look for updates now instead of within six hours.</summary>
     private static async Task<IResult> Scan(ScanRequest request, BeaconDb db, JobService jobs, HttpContext http)
     {
-        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target);
+        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target, DevicePlatform.Windows);
         if (problem is not null) return AdminApi.Problem(problem);
         var devices = (await found!.Select(d => new { d.Id, d.Hostname }).ToListAsync()).Select(d => (d.Id, d.Hostname)).ToList();
         if (devices.Count == 0) return AdminApi.Problem("No active devices match.", 409);

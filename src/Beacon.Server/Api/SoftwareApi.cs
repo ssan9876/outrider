@@ -132,7 +132,7 @@ public static class SoftwareApi
         if (request.Ongoing && db.Limited) return AdminApi.Problem("Your account is limited to some groups, so it cannot include devices that match later.", 403);
         if (request.Ongoing && request.Target?.DeviceIds is not null) return AdminApi.Problem("Choose a group, rules or all devices to include devices that are added later.");
 
-        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target);
+        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target, DevicePlatform.Windows);
         if (problem is not null) return AdminApi.Problem(problem);
         var devices = (await found!.Select(d => new { d.Id, d.Hostname }).ToListAsync()).Select(d => (d.Id, d.Hostname)).ToList();
         if (devices.Count == 0 && !request.Ongoing) return AdminApi.Problem("No active devices match.", 409);

@@ -1,9 +1,9 @@
 import { useContext, useCallback, useEffect, useRef, useState } from "react";
-import { ago, api, useApi, type DeviceGroup, type DeviceList, type GroupRule, type Role, type RuleField, type RuleOperator, type Target, type TargetPreview } from "./api";
+import { ago, api, useApi, type DeviceGroup, type DeviceList, type GroupRule, type Platform, type Role, type RuleField, type RuleOperator, type Target, type TargetPreview } from "./api";
 import { Dialog, ErrorNote, Field, Form, Limited, PageHead } from "./ui";
 
 const fields: Record<RuleField, [label: string, example: string]> = {
-  Name: ["Name", "SALES-"], OperatingSystem: ["Operating system", "Windows 11"], Tag: ["Tag", "Office"], Domain: ["Domain", "lab.local"],
+  Name: ["Name", "SALES-"], Platform: ["System", "Linux"], OperatingSystem: ["Operating system", "Windows 11"], Tag: ["Tag", "Office"], Domain: ["Domain", "lab.local"],
   Location: ["AD location", "lab.local/PCs/Sales"], DirectoryGroup: ["AD group", "Pilot PCs"], IpAddress: ["IP address", "192.168.1."],
   Software: ["Installed software", "7-Zip"], Model: ["Model", "OptiPlex"],
 };
@@ -56,14 +56,14 @@ type Needs = "software" | "patches" | "portal";
 const tooOld = { portal: "0.7, which has no Company Apps. Update the agent there first.", software: "0.5, which cannot install software. It waits there until the agent is updated.", patches: "0.6, which cannot check for or install updates. Update the agent there first." };
 
 /** Counts the devices a target matches right now. The result belongs to exactly this target, or is undefined. */
-export function usePreview(target: Target | undefined, needs?: Needs) {
-  const key = target ? JSON.stringify(target) : "";
+export function usePreview(target: Target | undefined, needs?: Needs, platform?: Platform) {
+  const key = target ? JSON.stringify({ target, platform }) : "";
   const [version, setVersion] = useState(0);
   const [state, setState] = useState<{ key: string; data?: TargetPreview; error?: string }>({ key: "" });
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key), software: needs === "software", patches: needs === "patches", portal: needs === "portal" }).then(
+    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { ...JSON.parse(key), software: needs === "software", patches: needs === "patches", portal: needs === "portal" }).then(
       data => { if (current) setState({ key, data }); }, (e: Error) => { if (current) setState({ key, error: e.message }); }), 300);
     return () => { current = false; clearTimeout(timer); };
   }, [key, version, needs]);
@@ -71,11 +71,12 @@ export function usePreview(target: Target | undefined, needs?: Needs) {
   return { ...(key && state.key === key ? { data: state.data, error: state.error } : {}), again };
 }
 
-export function PreviewNote({ preview, needs }: { preview: { data?: TargetPreview; error?: string }; needs?: Needs }) {
+export function PreviewNote({ preview, needs, platform }: { preview: { data?: TargetPreview; error?: string }; needs?: Needs; platform?: Platform }) {
   const p = preview.data;
   if (!p) return <ErrorNote message={preview.error} />;
-  return <div className="preview" role="status"><p><strong>{p.count === 0 ? "No active devices match" : `${devices(p.count)}, ${p.online.toLocaleString()} online now`}</strong>
+  return <div className="preview" role="status"><p><strong>{p.count === 0 ? `No active ${platform ? `${platform} ` : ""}devices match` : `${devices(p.count)}, ${p.online.toLocaleString()} online now`}</strong>
     {p.count > 0 && <span className="muted">: {p.sample.join(", ")}{p.count > p.sample.length && ` and ${(p.count - p.sample.length).toLocaleString()} more`}</span>}</p>
+    {platform && p.count > 0 && <p className="muted">Only {platform} devices count here.</p>}
     {p.outdated > 0 && <p className="notice">{devices(p.outdated)} {p.outdated === 1 ? "has" : "have"} an agent older than {needs ? tooOld[needs] : "0.4, which cannot receive questions or actions. Update the agent there first."}</p>}</div>;
 }
 

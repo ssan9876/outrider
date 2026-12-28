@@ -22,7 +22,7 @@ export interface DashboardData {
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
-  id: string; hostname: string; status: DeviceStatus; online: boolean; lastSeenAt?: string; osName?: string; osVersion?: string;
+  id: string; hostname: string; status: DeviceStatus; online: boolean; platform: Platform; lastSeenAt?: string; osName?: string; osVersion?: string;
   loggedOnUser?: string; lastIp?: string; tags: string[]; agentVersion: string; agentUpdateError?: string; agentUpdateVersion?: string; lowestDiskFreePercent?: number; duplicate: boolean;
 }
 export interface DeviceList { total: number; page: number; pageSize: number; items: DeviceRow[] }
@@ -46,6 +46,7 @@ export interface EnrollmentKey {
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
 export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; mfa: boolean; createdAt: string; lastLoginAt?: string; scopeGroupIds?: string[] | null }
 
+export type Platform = "Windows" | "Linux";
 export type JobKind = "Question" | "Action" | "Deployment" | "Patching";
 export type DetectionKind = "Program" | "File" | "Script";
 export interface Detection { kind: DetectionKind; value: string; minimumVersion?: string }
@@ -54,13 +55,13 @@ export interface SoftwarePackage {
   installCommand?: string; uninstallCommand?: string; detection?: Detection | null; timeoutMinutes: number; updatedAt: string; updatedBy: string; openDeployments: number;
   offer: { offered: boolean; target?: Target | null; groups: string[]; approval: boolean };
 }
-export type RuleField = "Name" | "OperatingSystem" | "Tag" | "Domain" | "Location" | "DirectoryGroup" | "IpAddress" | "Software" | "Model";
+export type RuleField = "Name" | "Platform" | "OperatingSystem" | "Tag" | "Domain" | "Location" | "DirectoryGroup" | "IpAddress" | "Software" | "Model";
 export type RuleOperator = "Is" | "IsNot" | "Contains" | "NotContains";
 export interface GroupRule { field: RuleField; operator: RuleOperator; value: string }
 export interface DeviceGroup { id: string; name: string; description?: string; deviceIds: string[]; rules?: GroupRule[] | null; updatedAt: string; updatedBy: string; count: number }
 export type Target = { all: true } | { groupId: string } | { deviceIds: string[] } | { rules: GroupRule[] };
 export interface TargetPreview { text: string; count: number; online: number; outdated: number; sample: string[]; devices?: { id: string; hostname: string }[] | null }
-export interface Script { id: string; builtIn: boolean; name: string; description: string; body: string; timeoutSeconds: number; updatedAt?: string; updatedBy?: string }
+export interface Script { id: string; builtIn: boolean; platform: Platform; name: string; description: string; body: string; timeoutSeconds: number; updatedAt?: string; updatedBy?: string }
 export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; endedAt?: string; endReason?: string; awaitingApproval: boolean; counts: Record<string, number> }
 export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
 export interface Settings { jobHistoryDays?: number | null; auditDays?: number | null; approvalDevices?: number | null; agentUpdates: boolean; agentPilotGroupId?: string | null; agentPilotDays: number }
@@ -72,7 +73,7 @@ export interface BackupStatus { backups: boolean; backupError?: string; folder: 
 export interface ReportTable { columns: string[]; total: number; rows: unknown[][] }
 export interface DayFigures { day: string; devices: number; seen: number; scanned: number; unpatched: number; lowDisk: number; restartPending: number }
 export interface WaitingJob { id: string; kind: JobKind; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; devices: number }
-export interface Job extends JobSummary { openMinutes: number; approvedBy?: string; stopRequestedAt?: string; kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
+export interface Job extends JobSummary { platform: Platform; openMinutes: number; approvedBy?: string; stopRequestedAt?: string; kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
   packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null;
   patches?: { restart: RestartMode; noticeMinutes: number; updates: { id: string; title: string }[] } | null }
 export interface JobResultRow {

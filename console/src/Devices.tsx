@@ -93,10 +93,10 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     {d.duplicates.length > 0 && <p className="notice">Same hardware ID as {d.duplicates.map((x, i) =>
       <span key={x.id}>{i > 0 && ", "}<Link to={`/devices/${x.id}`}>{x.hostname}</Link></span>)}. {older ? "If this PC was re-imaged, merge the records to keep its history." : "If the PC was re-imaged, open the newer record to merge them."}
       {admin && older && <> <button className="quiet" onClick={() => setDialog("merge")}>Merge records</button></>}</p>}
-    <div className="tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
+    <div className="tabs" role="tablist">{tabs.filter(t => t !== "Updates" || d.platform !== "Linux").map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
       {t === "Software" && ` (${d.software.length})`}</button>)}</div>
     {tab === "Overview" && <div className="columns">
-      <Facts title="System" rows={[["Operating system", [d.osName, d.osVersion].filter(Boolean).join(" ")], ["Build", d.osBuild], ["Architecture", d.architecture],
+      <Facts title="System" rows={[["Operating system", [d.osName, d.osVersion].filter(Boolean).join(" ")], [d.platform === "Linux" ? "Kernel" : "Build", d.osBuild], ["Architecture", d.architecture],
         ["Domain", d.domain ?? (d.inventoryAt ? "Not joined" : undefined)], ["Signed-in user", d.loggedOnUser], ["Last started", d.bootTime && when(d.bootTime)]]} />
       <Facts title="Hardware" rows={[["Manufacturer", d.manufacturer], ["Model", d.model], ["Serial number", d.serialNumber],
         ["Processor", d.inventory?.cpu && `${d.inventory.cpu}${d.inventory.cpuCores ? ` (${d.inventory.cpuCores} cores)` : ""}`],

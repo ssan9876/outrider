@@ -71,7 +71,7 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
         var wanted = new Dictionary<Guid, PatchRing>();
         foreach (var ring in rings)
         {
-            var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(ring.TargetJson));
+            var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(ring.TargetJson), DevicePlatform.Windows);
             if (problem is null) foreach (var id in await found!.Select(d => d.Id).ToListAsync(cancel)) wanted.TryAdd(id, ring);
         }
         var current = await db.Devices.Select(d => new { d.Id, d.RingId, d.ManageUpdates, d.PatchManager }).ToListAsync(cancel);

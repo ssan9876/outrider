@@ -60,7 +60,7 @@ public static partial class PortalApi
         var text = "";
         if (request.Offered)
         {
-            (_, text, var problem) = await Targeting.ResolveAsync(db, request.Target);
+            (_, text, var problem) = await Targeting.ResolveAsync(db, request.Target, DevicePlatform.Windows);
             if (problem is not null) return AdminApi.Problem(problem);
             var names = (request.Groups ?? []).Select(g => g.Trim()).Where(g => g.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (names.Count > 20) return AdminApi.Problem("Choose at most 20 groups.");

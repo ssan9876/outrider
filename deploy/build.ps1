@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Builds everything into out\: the console, both agent installers, and the server for Windows and Linux.
+  Builds everything into out\: the console, the agents, and the server for Windows and Linux.
   Needs Windows, the .NET SDK and Node.js.
 #>
 $ErrorActionPreference = 'Stop'
@@ -23,6 +23,10 @@ foreach ($arch in 'x64', 'arm64') {
     Invoke-Step "Agent $arch" { dotnet publish "$root\src\Beacon.Agent" -c Release -r "win-$arch" --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$out\agent-$arch" --nologo -v quiet }
     Invoke-Step "Installer $arch" { dotnet build "$root\src\Beacon.Installer" -c Release "-p:InstallerPlatform=$arch" "-p:AgentExe=$out\agent-$arch\beacon-agent.exe" -o "$out\msi-$arch" --nologo -v quiet }
     Copy-Item "$out\msi-$arch\beacon-agent-$arch.msi" $agents
+}
+foreach ($arch in 'x64', 'arm64') {
+    Invoke-Step "Linux agent $arch" { dotnet publish "$root\src\Beacon.Agent.Linux" -c Release -r "linux-$arch" --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "$out\agent-linux-$arch" --nologo -v quiet }
+    Copy-Item "$out\agent-linux-$arch\outrider-agent" "$agents\outrider-agent-linux-$arch"
 }
 Set-Content "$agents\version.txt" $version
 

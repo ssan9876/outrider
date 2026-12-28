@@ -1,6 +1,6 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-27: phases 1 to 8 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
+Status 2026-12-27: phases 1 to 8 and the first part of phase 9 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
 
 - **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
   install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
@@ -26,6 +26,11 @@ Status 2026-12-27: phases 1 to 8 are built. The product is called **Outrider**; 
   alerts, reports and charts. With 1,000 simulated devices all checking in at once, the server answers within 3 seconds. The security review was done by the
   author of the code, not independently. Covered only by automated tests: alert mail (against a test mail server) and the waiting time after the test group.
   Not tested: backup and restore on a Windows server.
+- **Phase 9, first part,** was tested with the Arm64 agent on Ubuntu 24.04 (in WSL, with systemd): install, repeat install, image mode with a new machine ID,
+  uninstall, inventory, every built-in question, bash and Python scripts, stopping a script with its background programs, and four agent updates: a good one, one
+  that does not start, one that starts but never checks in and was rolled back after five minutes, and another good one. Automated tests check that work for
+  one system never reaches the other. **Not tested yet:** the x64 Linux agent, other distributions, a real or virtual machine with its own firmware, the built-in
+  Linux actions, and the Windows agent since its code was split into shared and Windows parts (it only builds so far).
 
 ## 1. Decisions
 
@@ -36,7 +41,7 @@ Status 2026-12-27: phases 1 to 8 are built. The product is called **Outrider**; 
 | Relation to `sccm-clone` | Separate product: no shared code, server, database or agent |
 | Server | Windows Server or Linux, from one codebase |
 | Console | Browser only |
-| Clients | Windows first, Linux possibly later, macOS not planned |
+| Clients | Windows, and Linux with fewer features so far. macOS not planned |
 | Scale and network | 1,000 devices, LAN only |
 | Directory | On-premises AD, optional and read-only |
 
@@ -151,7 +156,7 @@ The server can run code as SYSTEM on every device, so these ship with the featur
 | 6 | **Patching** | A test ring is patched in its maintenance window, then promoted to the next ring |
 | 7 | **Self-service portal** | A user signs in and installs an approved app without admin rights |
 | 8 | **Hardening:** MFA, alerts, reports, agent self-update, backup/restore, upgrades, security review | Simulated 1,000-agent load test passes |
-| 9 | **Linux agent** | Planned separately |
+| 9 | **Linux agent.** First part: enrollment, inventory, questions, actions, install packages, agent updates. Later: software deployment, system updates | A Linux machine enrolls from a package and answers questions; a PowerShell script can never reach it |
 
 ## 8. Risks
 

@@ -1,5 +1,4 @@
 using System.Reflection;
-using Beacon.Agent.Portal;
 using Beacon.Contracts;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -21,7 +20,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private Task _jobs = Task.CompletedTask;
     private Task _scans = Task.CompletedTask;
     private Task _portal = Task.CompletedTask;
-    private readonly WindowsUpdater _updater = new(store, log);
+    private readonly SystemUpdater _updater = new(store, log);
     private readonly SelfUpdater _self = new(store, log);
     private volatile JobRunner? _runner;
 
@@ -46,9 +45,8 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                 if (response.State == AgentStates.Active && _jobs.IsCompleted) _jobs = StartJobs(stop);
                 if (response.State == AgentStates.Active && _scans.IsCompleted)
                     _scans = Task.Run(() => _updater.ScanRegularlyAsync(() => Connect(store.LoadConfig()!, TimeSpan.FromSeconds(100)), stop), CancellationToken.None);
-                if (response.State == AgentStates.Active && _portal.IsCompleted) _portal = Task.Run(() => PortalPipe.ServeAsync(AskForPortalAsync, log, stop), CancellationToken.None);
-                try { AutomaticUpdates.Apply(store.Directory, response.ManageUpdates, log); }
-                catch (Exception e) when (e is UnauthorizedAccessException or IOException) { log.LogWarning("The setting for automatic updates could not be changed: {Message}", e.Message); }
+                if (response.State == AgentStates.Active && _portal.IsCompleted) _portal = Task.Run(() => Platform.ServePortalAsync(AskForPortalAsync, log, stop), CancellationToken.None);
+                Platform.CheckedIn(store, response.ManageUpdates, log);
                 if (response.State == AgentStates.Active)
                     _self.Consider(response.Update, () => Connect(store.LoadConfig()!, TimeSpan.FromSeconds(60)), () => !_updater.Restarting && _runner?.TryPause() != false, () => _runner?.Resume(), stop);
                 failures = 0;
@@ -62,8 +60,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                     : TimeSpan.FromSeconds(Math.Min(MaxBackoff.TotalSeconds, 15 * Math.Pow(2, Math.Min(failures, 10) - 1)));
                 log.LogWarning("Check-in failed: {Message} Retrying in about {Delay}.", (e.InnerException ?? e).Message, delay);
                 ResetClient();
-                try { AutomaticUpdates.RestoreIfAbandoned(store.Directory, log); }
-                catch (Exception x) when (x is UnauthorizedAccessException or IOException) { }
+                Platform.Unreachable(store, log);
             }
             // Jitter keeps many devices from arriving together, for example after a server restart.
             await Task.Delay(delay * (0.9 + Random.Shared.NextDouble() * 0.2), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -92,7 +89,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     {
         if (store.LoadConfig() is null) return "Waiting for a configuration.";
         if (store.LoadSeal() is not { } seal) return null;
-        if (seal.ReleaseReason(InventoryCollector.HardwareId(), WindowsIdentityInfo.MachineSid(), WindowsIdentityInfo.SetupFinished()) is not { } reason)
+        if (seal.ReleaseReason(InventoryCollector.HardwareId(), Platform.MachineId(), Platform.SetupFinished()) is not { } reason)
             return "Sealed for imaging. Waiting to be deployed to a PC.";
         log.LogInformation("Leaving image mode because {Reason}.", reason);
         store.ClearSeal();
@@ -146,7 +143,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         var failure = _self.Failure();
         var response = await client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(
             Environment.MachineName, Version, DateTimeOffset.UtcNow.AddMilliseconds(-Environment.TickCount64),
-            InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain, SelfUpdater.Architecture, failure), cancel);
+            InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain, SelfUpdater.Architecture, failure, Platform.Name), cancel);
         _self.CheckedIn(failure, response.Update is not null);
         if (response.DeviceId is { } id && store.LoadState() is { } state && state.DeviceId != id)
         {
@@ -170,7 +167,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         {
             var response = await client.PostAsync<EnrollRequest, EnrollResponse>("/agent/enroll", new EnrollRequest(
                 config.EnrollmentKey, AgentStore.CreateRequest(key), Environment.MachineName, InventoryCollector.HardwareId(),
-                InventoryCollector.OsName(), Version), cancel);
+                InventoryCollector.OsName(), Version, Platform.Name), cancel);
             store.SaveState(new AgentState(response.DeviceId, store.Install(response.CertificatePem, key)));
             log.LogInformation("Enrolled as device {DeviceId}.", response.DeviceId);
         }
@@ -203,7 +200,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     {
         var state = store.LoadState()!;
         var cert = store.FindCertificate(state.CertThumbprint)
-            ?? throw new RejectedException("The device certificate is missing. Run 'beacon-agent reset' and enroll again.");
+            ?? throw new RejectedException($"The device certificate is missing. Run '{Platform.Command} reset' and enroll again.");
         if (timeout is null) _certificateExpires = cert.NotAfter;
         return new ServerClient(config.ServerUrl, config.ServerCaPem, cert, timeout);
     }

@@ -106,7 +106,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     /// <summary>Adds devices that have come to match a deployment for present and future devices, such as a newly imaged PC.</summary>
     private async Task ExtendAsync(BeaconDb db, Job job, CancellationToken cancel)
     {
-        var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(job.TargetJson!));
+        var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(job.TargetJson!), job.Platform);
         if (problem is not null) return; // The group was deleted. Devices that are already included stay.
         var added = await found!.Where(d => !db.JobDevices.Any(t => t.JobId == job.Id && t.DeviceId == d.Id)).OrderBy(d => d.Hostname)
             .Select(d => new { d.Id, d.Hostname }).Take(2000).ToListAsync(cancel);
@@ -174,7 +174,9 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         var open = await (from t in db.JobDevices.AsNoTracking()
                           where t.DeviceId == device && (t.Status == JobDeviceStatus.Waiting || (t.Status == JobDeviceStatus.Sent && t.SentAt <= lease)) && (t.NotBefore == null || t.NotBefore <= now)
                           join j in db.Jobs on t.JobId equals j.Id
-                          where j.EndedAt == null && !j.AwaitingApproval && j.ExpiresAt > now && (j.StartsAt == null || j.StartsAt <= now)
+                          join d in db.Devices on t.DeviceId equals d.Id
+                          // A record that was merged can change its system after work was planned for it.
+                          where j.Platform == d.Platform && j.EndedAt == null && !j.AwaitingApproval && j.ExpiresAt > now && (j.StartsAt == null || j.StartsAt <= now)
                           orderby j.CreatedAt
                           select new { Job = j, t.Signature, t.SignerPem, t.Attempt }).Take(50).ToListAsync(cancel);
         if (open.Count == 0) return [];

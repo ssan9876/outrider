@@ -1,22 +1,24 @@
 # Outrider
 
-Device management for a LAN: one server, a browser console, and an agent that rides along on each Windows PC and reports back.
+Device management for a LAN: one server, a browser console, and an agent that rides along on each Windows or Linux machine and reports back.
 Ask every PC a question and get answers in seconds, run scripts, install software on chosen groups, and see hardware, software and patches at a glance.
 Inspired by Tanium's way of working. It is an independent project, not affiliated with or compatible with Tanium.
 
-> **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. The agent is
+> **In development, for test labs only.** The server can run code as SYSTEM or root on every device it manages. The agent is
 > not code-signed, and there has been no independent security review.
 
-Built so far (phases 1 to 8 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+Built so far (phases 1 to 8 and the first part of 9 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
 imaging tools, Active Directory, live questions, actions, device groups, software deployment, Windows patching, a self-service portal, sign-in with
 an authenticator app, second approval, alerts, reports, agent updates and backups.
+Linux devices have enrollment, inventory, questions, actions and agent updates. Software, patching and the portal are for Windows only so far.
 
 `beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
 | Folder | Contents |
 |---|---|
 | `src/Beacon.Server` | Server and API (.NET 10, PostgreSQL) |
-| `src/Beacon.Agent` | Windows agent |
+| `src/Beacon.Agent` | Windows agent, and the code that both agents share |
+| `src/Beacon.Agent.Linux` | Linux agent |
 | `src/Beacon.Installer` | Agent MSI (WiX 5, builds on Windows only) |
 | `src/Beacon.Contracts` | Messages shared by server and agent |
 | `console` | Browser console (React). Builds into the server's `wwwroot` |
@@ -32,7 +34,7 @@ On Windows, with the .NET 10 SDK and Node.js:
 ```
 powershell -ExecutionPolicy Bypass -File deploy\build.ps1
 ```
-This fills `out\`: `server-win-x64`, `server-linux-x64` and the agent MSIs. Each server folder includes the MSIs, which it needs to
+This fills `out\`: `server-win-x64`, `server-linux-x64` and the agents. Each server folder includes the agents, which it needs to
 create install packages. The version is set in `Directory.Build.props`.
 
 ## Install the server
@@ -75,12 +77,26 @@ On a PC, `"C:\Program Files\Beacon\Agent\beacon-agent.exe" status` shows its sta
 image, 3 not configured). Other commands: `inventory`, `configure <file> [--image]`, `unseal`, `reset`. Messages go to the
 Windows Application event log. Uninstalling removes the device's key and settings.
 
+### Linux
+Choose a Linux system for the package. A package only for Linux is a `.tar.gz`; one for both systems is a zip. Then:
+```
+tar xzf outrider-agent-linux.tar.gz
+sudo sh outrider-agent/install.sh
+```
+For an image, run `install.sh --image` and empty `/etc/machine-id` before capturing. `sudo outrider-agent status` shows the state,
+`journalctl -u outrider-agent` the messages, and `sudo outrider-agent uninstall` removes the agent.
+
+It needs systemd, OpenSSL and glibc on x64 or Arm64. Alpine does not work. The device's key is in a file that only root can read. Containers are
+recognized by `/etc/machine-id`, because they would otherwise share the hardware ID of their host. Give each clone its own.
+
 ## Questions, actions and groups
 - **Questions** read something from devices, such as free disk space or a pending restart, and count the answers as they arrive.
   Select answers to start an action on exactly those devices or save them as a group.
-- **Actions** run a PowerShell script as SYSTEM, after you confirm the number of devices. You can limit how many devices run it at the
+- **Actions** run a script, after you confirm the number of devices. You can limit how many devices run it at the
   same time and stop after a number of failures. Offline devices run it if they return in time.
-- **Groups** are chosen by hand or follow rules: name, operating system, tag, domain, AD location or group, IP address, software, model.
+- **Each script is for one system.** Windows runs PowerShell as SYSTEM. Linux runs bash as root, or the program in a first line such as
+  `#!/usr/bin/python3`. A group may hold both; a script only reaches the devices of its system.
+- **Groups** are chosen by hand or follow rules: name, system, operating system, tag, domain, AD location or group, IP address, software, model.
 - **Scripts** is the library. Viewers see results but no action output, operators run what is in the library, and only administrators write scripts.
 
 Agents need version 0.4 or later. Each order is signed for one device, expires, and runs at most once. If a PC stops in the middle,
@@ -148,6 +164,7 @@ could request the apps offered to any user, but only for itself. PCs need agent 
 ## Agent updates
 Each server comes with its matching agent. **Settings > Agent updates** (off by default) lets agents replace themselves:
 - A test group goes first. The others follow after some days, and only if it worked everywhere in the test group. At most 25 devices update at once.
+  Put at least one device of each system in the test group: a Windows PC does not show whether the Linux agent works.
 - An agent accepts only a newer version, signed by its own server.
 - If the new agent cannot reach the server for five minutes while the old one can, the old one is put back and the device appears under **Settings** as failed.
   A restart of the PC during those minutes ends this check, so a bad version would then stay.

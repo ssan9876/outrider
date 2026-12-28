@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Beacon.Server.Jobs;
 
-public enum RuleField { Name, OperatingSystem, Tag, Domain, Location, DirectoryGroup, IpAddress, Software, Model }
+public enum RuleField { Name, Platform, OperatingSystem, Tag, Domain, Location, DirectoryGroup, IpAddress, Software, Model }
 public enum RuleOperator { Is, IsNot, Contains, NotContains }
 public sealed record GroupRule(RuleField Field, RuleOperator Operator, string Value);
 
@@ -25,9 +25,10 @@ public static class Targeting
             ? "Every rule needs a value of up to 200 characters." : null;
 
     /// <summary>Active devices only: pending and revoked ones never receive work.</summary>
-    public static async Task<(IQueryable<Device>? Devices, string Text, string? Problem)> ResolveAsync(BeaconDb db, TargetSpec? target)
+    /// <param name="platform">What the work is made for. Other devices are left out, even when they were chosen by name.</param>
+    public static async Task<(IQueryable<Device>? Devices, string Text, string? Problem)> ResolveAsync(BeaconDb db, TargetSpec? target, DevicePlatform? platform)
     {
-        var devices = db.Devices.AsNoTracking().Where(d => d.Status == DeviceStatus.Active);
+        var devices = db.Devices.AsNoTracking().Where(d => d.Status == DeviceStatus.Active && (platform == null || d.Platform == platform));
         if (target is null || (target.All ? 1 : 0) + (target.GroupId is null ? 0 : 1) + (target.DeviceIds is null ? 0 : 1) + (target.Rules is null ? 0 : 1) != 1)
             return (null, "", "Choose which devices this is for.");
         if (target.All) return (devices, db.Limited ? "All devices this account may manage" : "All devices", null);
@@ -47,7 +48,7 @@ public static class Targeting
     {
         var text = string.Join(" and ", rules.Select(r => $"{r.Field switch
         {
-            RuleField.OperatingSystem => "operating system", RuleField.IpAddress => "IP address", RuleField.DirectoryGroup => "AD group",
+            RuleField.OperatingSystem => "operating system", RuleField.Platform => "system", RuleField.IpAddress => "IP address", RuleField.DirectoryGroup => "AD group",
             RuleField.Location => "AD location", _ => r.Field.ToString().ToLowerInvariant(),
         }} {r.Operator switch
         {
@@ -79,6 +80,7 @@ public static class Targeting
         {
             RuleField.Name => d => EF.Functions.ILike(d.Hostname, like, "\\"),
             RuleField.OperatingSystem => d => EF.Functions.ILike(d.OsName ?? "", like, "\\"),
+            RuleField.Platform => d => EF.Functions.ILike(d.Platform == DevicePlatform.Linux ? "Linux" : "Windows", like, "\\"),
             RuleField.Tag => d => d.Tags.Any(t => EF.Functions.ILike(t, like, "\\")),
             RuleField.Domain => d => EF.Functions.ILike(d.Domain ?? "", like, "\\"),
             RuleField.IpAddress => d => EF.Functions.ILike(d.LastIp ?? "", like, "\\"),
