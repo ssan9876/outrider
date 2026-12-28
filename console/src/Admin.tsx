@@ -109,13 +109,13 @@ export function SettingsPage() {
   return <>
     <PageHead title="Settings" />
     <ErrorNote message={error} />
-    {data && <div className="form-page"><Form key={saved} label="Save settings" submit={async f => {
+    {data && <div className="form-page"><Form label="Save settings" submit={async f => {
       await api("/settings", "PUT", { jobHistoryDays: number(f, "jobs"), auditDays: number(f, "audit"), approvalDevices: number(f, "approval"),
         agentUpdates: f.get("updates") !== "off", agentPilotGroupId: f.get("updates") === "group" ? f.get("pilot") : null, agentPilotDays: number(f, "pilotDays") ?? data.agentPilotDays });
       reload(); setSaved(n => n + 1);
     }}>
       <section className="panel"><h2>Second approval</h2>
-        <Field label="Ask another administrator from this many devices" hint="For scripts and software deployments. A deployment that also covers later devices always needs it. Leave empty to turn it off.">
+        <Field label="Another administrator must approve from this many devices" hint="For scripts and software deployments. A deployment that also covers later devices always needs it. Leave empty to turn it off.">
           <input name="approval" type="number" min={1} max={100000} defaultValue={data.approvalDevices ?? ""} /></Field></section>
       <AgentUpdates settings={data} />
       <section className="panel"><h2>History</h2><div className="pair">

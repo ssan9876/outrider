@@ -42,7 +42,7 @@ export function AlertSettingsForm() {
     });
     setNote("Alerts saved."); setProblem(undefined); reload();
   }}><section className="panel"><h2>Alerts</h2>
-    {data.rules.map(r => { const [text, unit] = rules[r.kind]; return <label className="check rule" key={r.kind}><input type="checkbox" name={`on-${r.kind}`} defaultChecked={r.on} />
+    {data.rules.map(r => { const [text, unit] = rules[r.kind]; return <label className="check alert-rule" key={r.kind}><input type="checkbox" name={`on-${r.kind}`} defaultChecked={r.on} />
       <span>{text} {unit && <><input type="number" name={`value-${r.kind}`} aria-label={`${text} (${unit})`} min={1} max={unit === "percent" ? 50 : 365} defaultValue={r.value} required /> {unit}</>}</span></label>; })}
     <h3>Mail</h3>
     <label className="check"><input type="checkbox" checked={useMail} onChange={e => setMail(e.target.checked)} />Send new alerts by mail</label>

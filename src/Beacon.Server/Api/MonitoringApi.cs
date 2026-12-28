@@ -56,7 +56,9 @@ public static class MonitoringApi
 
     // ---- Alerts ----
 
-    private static async Task<IResult> ListAlerts(BeaconDb db) => Results.Ok((await db.Alerts.AsNoTracking().OrderBy(a => a.ClosedAt != null).ThenByDescending(a => a.OpenedAt).Take(100).ToListAsync()).Select(a => new
+    private static async Task<IResult> ListAlerts(BeaconDb db, HttpContext http) => Results.Ok((await db.Alerts.AsNoTracking()
+        // Who was locked out and from where is part of the audit log, which only administrators may read.
+        .Where(a => a.Kind != AlertKind.SignIn || http.User.IsInRole(nameof(UserRole.Administrator))).OrderBy(a => a.ClosedAt != null).ThenByDescending(a => a.OpenedAt).Take(100).ToListAsync()).Select(a => new
     {
         a.Id, a.Kind, title = AlertService.Title(a.Kind), a.OpenedAt, a.ClosedAt, a.MailedAt, count = a.Subjects.Count,
         subjects = a.Subjects.Take(200).Select(s => s.Split('|', 2) is var part ? new { deviceId = a.Kind is AlertKind.Offline or AlertKind.LowDisk or AlertKind.Unpatched or AlertKind.AgentUpdate ? part[0] : null, text = part[1] } : null),

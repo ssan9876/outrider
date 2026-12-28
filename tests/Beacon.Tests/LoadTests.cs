@@ -151,6 +151,16 @@ public sealed class LoadTests(ServerFixture server, ITestOutputHelper output) : 
         clock.Restart();
         (await server.Admin.GetAsync("/api/patching/rings")).EnsureSuccessStatusCode();
         output.WriteLine($"Ring list: {clock.ElapsedMilliseconds} ms");
+        // Someone who is limited to 500 of the devices, the reports, and the regular checks.
+        var half = await (await server.Admin.PostAsJsonAsync("/api/groups", new { name = "Half", deviceIds = ids.Take(500) })).Content.ReadFromJsonAsync<JsonElement>();
+        (await server.Admin.PostAsJsonAsync("/api/users", new { username = "half", password = ServerFixture.AdminPassword, role = "Operator", scopeGroupIds = new[] { half.GetProperty("id").GetGuid() } })).EnsureSuccessStatusCode();
+        var limited = server.Browser();
+        (await limited.PostAsJsonAsync("/api/auth/login", new { username = "half", password = ServerFixture.AdminPassword })).EnsureSuccessStatusCode();
+        foreach (var (who, client) in new[] { ("everyone", server.Admin), ("limited", limited) })
+            foreach (var page in new[] { "dashboard", "devices", "patching/updates", "reports/patching", "reports/installations?format=csv" })
+                output.WriteLine($"{page} for {who}: {await Timed(async () => (await client.GetAsync("/api/" + page)).EnsureSuccessStatusCode()):0} ms");
+        output.WriteLine($"Alert check: {await Timed(async () => { await using var scope = server.Services.CreateAsyncScope(); await server.Services.GetRequiredService<Beacon.Server.Monitoring.AlertService>().CheckAsync(scope.ServiceProvider.GetRequiredService<BeaconDb>(), DateTimeOffset.UtcNow, default); }):0} ms");
+
         await Measure("Updates delivered and reported", Devices, Devices, async i =>
         {
             using var work = await devices[i].PostAsJsonAsync("/agent/work", new { });

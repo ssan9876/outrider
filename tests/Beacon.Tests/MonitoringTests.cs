@@ -143,6 +143,8 @@ public sealed class MonitoringTests(ServerFixture server) : JobTestBase(server),
         foreach (var kind in new[] { AlertKind.Offline, AlertKind.LowDisk, AlertKind.Unpatched, AlertKind.AgentUpdate, AlertKind.FailedJobs }) Assert.Contains("KIND", open[kind]);
         Assert.Contains("disk full", open[AlertKind.Server]);
         Assert.Contains("10.0.0.9", open[AlertKind.SignIn]);
+        Assert.Contains("10.0.0.9", await Server.Admin.GetStringAsync("/api/alerts"));
+        Assert.DoesNotContain("10.0.0.9", await (await SignedIn("Viewer")).GetStringAsync("/api/alerts"));
         (await Server.Admin.PutAsJsonAsync("/api/alerts/settings", new { rules = Rules() })).EnsureSuccessStatusCode();
         await Check(DateTimeOffset.UtcNow);
         Assert.False(await Db(db => db.Alerts.AnyAsync(a => a.ClosedAt == null)));
