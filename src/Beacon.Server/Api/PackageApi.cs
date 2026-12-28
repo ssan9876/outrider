@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Beacon.Contracts;
+using Beacon.Server.Agents;
 using Beacon.Server.Data;
 using Beacon.Server.Security;
 using Microsoft.AspNetCore.Http.Features;
@@ -14,27 +15,18 @@ public sealed record CreatePackageRequest(string Name, int MaxUses, int ValidDay
 public static class PackageApi
 {
     private static readonly string[] Architectures = ["x64", "arm64"];
-    private static readonly string AgentFolder = Path.Combine(AppContext.BaseDirectory, "agents");
 
     public static void Map(RouteGroupBuilder admin)
     {
-        admin.MapGet("/packages/options", () => new { architectures = Architectures.Where(a => File.Exists(MsiPath(a))), agentVersion = AgentVersion() });
+        admin.MapGet("/packages/options", (AgentRollout agents) => new { architectures = Architectures.Where(a => File.Exists(agents.Path(a))), agentVersion = agents.Version });
         admin.MapPost("/packages", Create);
     }
 
-    private static string MsiPath(string architecture) => Path.Combine(AgentFolder, $"beacon-agent-{architecture}.msi");
-
-    private static string? AgentVersion()
-    {
-        var file = Path.Combine(AgentFolder, "version.txt");
-        return File.Exists(file) ? File.ReadAllText(file).Trim() : null;
-    }
-
-    private static async Task<IResult> Create(CreatePackageRequest request, BeaconDb db, ServerOptions options, CertificateAuthority ca, HttpContext http)
+    private static async Task<IResult> Create(CreatePackageRequest request, BeaconDb db, ServerOptions options, CertificateAuthority ca, AgentRollout agents, HttpContext http)
     {
         var chosen = Architectures.Intersect(request.Architectures ?? []).ToList();
         if (chosen.Count == 0) return AdminApi.Problem("Choose at least one processor type.");
-        if (chosen.Find(a => !File.Exists(MsiPath(a))) is { } missing)
+        if (chosen.Find(a => !File.Exists(agents.Path(a))) is { } missing)
             return AdminApi.Problem($"The server has no {missing} agent installer in its agents folder.", 409);
         var (error, config) = await AdminApi.AddKey(new CreateKeyRequest(request.Name, request.MaxUses, request.ValidDays, request.RequireApproval, request.Tags, request.ApproveFromDirectory),
             db, options, ca, http, $"install package ({string.Join(", ", chosen)})");
@@ -52,7 +44,7 @@ public static class PackageApi
                 await Add(zip, name, Resource(name), cancel);
             foreach (var architecture in chosen)
             {
-                await using var source = File.OpenRead(MsiPath(architecture));
+                await using var source = File.OpenRead(agents.Path(architecture));
                 await using var target = await zip.CreateEntry(Path.GetFileName(source.Name), CompressionLevel.Fastest).OpenAsync(cancel);
                 await source.CopyToAsync(target, cancel);
             }

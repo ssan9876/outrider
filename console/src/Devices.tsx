@@ -110,7 +110,7 @@ export function DeviceDetailPage({ role }: { role: Role }) {
         <div key={n.name}><dt>{n.name}</dt><dd>{n.addresses.join(", ")}<br /><span className="muted">{n.macAddress}</span></dd></div>)}</dl> : <p className="muted">No inventory yet.</p>}</section>
       {d.directory && <Facts title="Active Directory" rows={[["Location", d.directory.container], ["Groups", d.directory.groups.join(", ") || "None"],
         ["Account", d.directory.enabled ? "Enabled" : "Disabled"], ["Last used", d.directory.lastLogonAt ? ago(d.directory.lastLogonAt) : "Never"]]} />}
-      <Facts title="Management" rows={[["Agent version", d.agentVersion], ["Enrolled", when(d.enrolledAt)], ["Enrollment key", d.enrolledWith],
+      <Facts title="Management" rows={[["Agent version", d.agentUpdateError ? `${d.agentVersion}. Update to ${d.agentUpdateVersion} failed: ${d.agentUpdateError}` : d.agentVersion], ["Enrolled", when(d.enrolledAt)], ["Enrollment key", d.enrolledWith],
         ["Inventory updated", when(d.inventoryAt)], ["Tags", d.tags.join(", ") || "None"], ["Hardware ID", d.hardwareId]]} />
     </div>}
     {tab === "Software" && <><div className="filters"><input type="search" aria-label="Filter software" placeholder="Filter by name or publisher" value={filter} onChange={e => setFilter(e.target.value)} /></div>

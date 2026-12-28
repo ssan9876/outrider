@@ -36,6 +36,7 @@ try
             new AgentStore(data).Reset();
             Console.WriteLine("This device's identity was removed. Enrolling again needs a new package or agent-config.json.");
             return 0;
+        case ["apply-update"]: return await SelfUpdater.ApplyAsync(new AgentStore(data)); // Started by the service, from a copy of this program.
         case ["remove"]: // Used by the uninstaller.
             new AgentStore(data).RemoveAll();
             return 0;

@@ -22,6 +22,8 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private Task _scans = Task.CompletedTask;
     private Task _portal = Task.CompletedTask;
     private readonly WindowsUpdater _updater = new(store, log);
+    private readonly SelfUpdater _self = new(store, log);
+    private volatile JobRunner? _runner;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -47,6 +49,8 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                 if (response.State == AgentStates.Active && _portal.IsCompleted) _portal = Task.Run(() => PortalPipe.ServeAsync(AskForPortalAsync, log, stop), CancellationToken.None);
                 try { AutomaticUpdates.Apply(store.Directory, response.ManageUpdates, log); }
                 catch (Exception e) when (e is UnauthorizedAccessException or IOException) { log.LogWarning("The setting for automatic updates could not be changed: {Message}", e.Message); }
+                if (response.State == AgentStates.Active)
+                    _self.Consider(response.Update, () => Connect(store.LoadConfig()!, TimeSpan.FromSeconds(60)), () => !_updater.Restarting && _runner?.TryPause() != false, () => _runner?.Resume(), stop);
                 failures = 0;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
@@ -77,7 +81,8 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private async Task StartJobs(CancellationToken stop)
     {
         // The server holds a request open for 90 seconds, so this connection needs more patience.
-        try { await new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), _updater, log, () => _inventoryStale = true).RunAsync(stop); }
+        _runner = new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), _updater, log, () => _inventoryStale = true);
+        try { await _runner.RunAsync(stop); }
         catch (Exception e) when (!stop.IsCancellationRequested) { log.LogError("The job runner stopped and will start again: {Message}", e.Message); }
         catch (OperationCanceledException) { }
     }
@@ -138,9 +143,11 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
             _inventory = InventoryCollector.Collect();
             _inventoryAt = DateTimeOffset.UtcNow;
         }
+        var failure = _self.Failure();
         var response = await client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(
             Environment.MachineName, Version, DateTimeOffset.UtcNow.AddMilliseconds(-Environment.TickCount64),
-            InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain), cancel);
+            InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain, SelfUpdater.Architecture, failure), cancel);
+        _self.CheckedIn(failure, response.Update is not null);
         if (response.DeviceId is { } id && store.LoadState() is { } state && state.DeviceId != id)
         {
             log.LogInformation("This device's record was merged. It is now device {DeviceId}.", id);

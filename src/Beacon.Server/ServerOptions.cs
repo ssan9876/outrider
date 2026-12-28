@@ -24,6 +24,9 @@ public sealed class ServerOptions
     /// <summary>Further devices wait their turn.</summary>
     public int SimultaneousDownloads { get; set; } = 25;
 
+    /// <summary>The agent installers that this server hands out.</summary>
+    public string AgentsFolder { get; set; } = Path.Combine(AppContext.BaseDirectory, "agents");
+
     public string EffectiveHost => PublicHost.Length > 0 ? PublicHost : Environment.MachineName.ToLowerInvariant();
     public string AgentUrl =>
         new UriBuilder("https", EffectiveHost, AgentPort).Uri.GetLeftPart(UriPartial.Authority);

@@ -88,6 +88,7 @@ public static class JobApi
         if (await db.Groups.FindAsync(id) is not { } group) return Results.NotFound();
         if (await db.Users.Where(u => u.ScopeGroupIds != null && u.ScopeGroupIds.Contains(id)).Select(u => u.Username).FirstOrDefaultAsync() is { } user)
             return AdminApi.Problem($"{user} is limited to this group. Change that first.", 409);
+        if (await db.Settings.AnyAsync(s => s.AgentPilotGroupId == id)) return AdminApi.Problem("New agents are tested on this group first. Change that in Settings.", 409);
         db.Groups.Remove(group);
         db.AddAudit(http.Actor(), "group.deleted", group.Name, ip: http.ClientIp());
         await db.SaveChangesAsync();

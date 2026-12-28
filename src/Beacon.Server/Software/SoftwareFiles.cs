@@ -67,10 +67,12 @@ public sealed partial class SoftwareFiles : BackgroundService
     }
 
     /// <summary>Returns null when the allowed number of devices is already downloading.</summary>
-    public Stream? OpenForDevice(string sha256)
+    public Stream? OpenForDevice(string sha256) => OpenPathForDevice(PathOf(sha256));
+
+    public Stream? OpenPathForDevice(string path)
     {
         if (!_places.Wait(0)) return null;
-        try { return new PacedStream(File.Open(PathOf(sha256), new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan, Share = FileShare.Read | FileShare.Delete }), this); }
+        try { return new PacedStream(File.Open(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan, Share = FileShare.Read | FileShare.Delete }), this); }
         catch
         {
             _places.Release();

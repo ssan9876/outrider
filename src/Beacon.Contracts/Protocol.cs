@@ -28,11 +28,13 @@ public static class AgentStates
 public sealed record CheckInRequest(
     string Hostname, string AgentVersion, DateTimeOffset? BootTime, string? LoggedOnUser, string? InventoryHash,
     // Sent here as well as in the inventory, because a device waiting for approval may not send inventory yet.
-    string? Domain = null);
+    string? Domain = null,
+    // From agents that can replace themselves.
+    string? Architecture = null, AgentUpdateFailure? UpdateFailure = null);
 
 /// <param name="ManageUpdates">Windows should not install updates by itself on this PC, because an administrator decides about them here.</param>
 /// <param name="DeviceId">The record this device belongs to. It changes when an administrator merges two records.</param>
-public sealed record CheckInResponse(string State, int IntervalSeconds, bool SendInventory, Guid? DeviceId = null, bool ManageUpdates = false);
+public sealed record CheckInResponse(string State, int IntervalSeconds, bool SendInventory, Guid? DeviceId = null, bool ManageUpdates = false, AgentUpdate? Update = null);
 
 public sealed record InventoryReport
 {

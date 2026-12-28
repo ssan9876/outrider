@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Beacon.Contracts;
+using Beacon.Server.Agents;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
 using Beacon.Server.Patching;
@@ -19,6 +20,8 @@ public static class AgentApi
     {
         app.MapPost("/agent/enroll", Enroll).RequireRateLimiting("enroll");
         app.MapPost("/agent/checkin", CheckIn);
+        app.MapGet("/agent/ping", async (BeaconDb db, HttpContext http) => await Authenticate(http, db) is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.NoContent());
+        app.MapGet("/agent/update/{architecture}", UpdateFile);
         app.MapPost("/agent/inventory", ReceiveInventory);
         app.MapPost("/agent/patches", ReceivePatches);
         app.MapPost("/agent/renew", Renew);
@@ -84,7 +87,7 @@ public static class AgentApi
         return Results.Ok(new EnrollResponse(id, pem));
     }
 
-    private static async Task<IResult> CheckIn(CheckInRequest request, BeaconDb db, ServerOptions options, HttpContext http)
+    private static async Task<IResult> CheckIn(CheckInRequest request, BeaconDb db, ServerOptions options, AgentRollout agents, HttpContext http)
     {
         var device = await Authenticate(http, db);
         if (device is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -95,10 +98,21 @@ public static class AgentApi
         device.BootTime = request.BootTime?.ToUniversalTime();
         device.LoggedOnUser = Clean(request.LoggedOnUser, 255);
         device.Domain = Clean(request.Domain, 255) ?? device.Domain;
+        var update = await agents.CheckInAsync(db, device, request, http.ClientIp(), DateTimeOffset.UtcNow);
         await db.SaveChangesAsync();
         var active = device.Status == DeviceStatus.Active;
         return Results.Ok(new CheckInResponse(active ? AgentStates.Active : AgentStates.Pending, options.CheckInSeconds,
-            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash), device.Id, active && device.ManageUpdates));
+            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash), device.Id, active && device.ManageUpdates, update));
+    }
+
+    /// <summary>The installer of the current agent. It shares the limits of other downloads.</summary>
+    private static async Task<IResult> UpdateFile(string architecture, BeaconDb db, AgentRollout agents, SoftwareFiles files, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active }) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (architecture is not ("x64" or "arm64") || !File.Exists(agents.Path(architecture))) return Results.NotFound();
+        if (files.OpenPathForDevice(agents.Path(architecture)) is { } stream) return Results.Stream(stream, "application/octet-stream", enableRangeProcessing: true);
+        http.Response.Headers.RetryAfter = "20";
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
 
     private static async Task<IResult> ReceiveInventory(InventoryReport report, BeaconDb db, HttpContext http)

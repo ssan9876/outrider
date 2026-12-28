@@ -28,21 +28,30 @@ public sealed record JobOrder(Guid JobId, bool Question, string Script, int Time
     {
         try
         {
-            using var ca = X509Certificate2.CreateFromPem(caPem);
-            using var signer = X509Certificate2.CreateFromPem(SignerPem);
-            using var chain = new X509Chain();
-            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-            chain.ChainPolicy.CustomTrustStore.Add(ca);
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            chain.ChainPolicy.DisableCertificateDownloads = true;
-            chain.ChainPolicy.ApplicationPolicy.Add(new Oid(SignerUsage));
-            if (!chain.Build(signer)) return "The signing certificate is not trusted, or this PC's clock is wrong.";
-            using var key = signer.GetECDsaPublicKey();
-            if (key is null || !key.VerifyData(SignedBytes(JobId, deviceId, Question, Script, TimeoutSeconds, ExpiresAt, Software, Patches), Convert.FromBase64String(Signature), HashAlgorithmName.SHA256))
-                return "The signature is not valid for this device.";
+            if (Signer.Problem(SignerPem, caPem, SignedBytes(JobId, deviceId, Question, Script, TimeoutSeconds, ExpiresAt, Software, Patches), Signature) is { } problem) return problem;
         }
         catch (Exception e) when (e is CryptographicException or FormatException or ArgumentException) { return "The signature cannot be read."; }
         return now >= ExpiresAt ? "It has expired, or this PC's clock is wrong." : null;
+    }
+}
+
+/// <summary>Checks what the server signed for its devices.</summary>
+public static class Signer
+{
+    /// <summary>Returns null when the server's own certificate signed exactly these bytes. Throws when something cannot be read.</summary>
+    public static string? Problem(string signerPem, string caPem, byte[] signed, string signature)
+    {
+        using var ca = X509Certificate2.CreateFromPem(caPem);
+        using var signer = X509Certificate2.CreateFromPem(signerPem);
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(ca);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        chain.ChainPolicy.ApplicationPolicy.Add(new Oid(JobOrder.SignerUsage));
+        if (!chain.Build(signer)) return "The signing certificate is not trusted, or this PC's clock is wrong.";
+        using var key = signer.GetECDsaPublicKey();
+        return key is not null && key.VerifyData(signed, Convert.FromBase64String(signature), HashAlgorithmName.SHA256) ? null : "The signature is not valid for this device.";
     }
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type DeviceGroup, type Me, type PackageOptions, type Role, type Settings, type UserRow } from "./api";
+import { Link } from "react-router";
+import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type DeviceGroup, type Me, type PackageOptions, type Role, type Settings, type AgentStatus, type UserRow } from "./api";
 import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
 
 export function Enrollment() {
@@ -108,17 +109,38 @@ export function SettingsPage() {
     <PageHead title="Settings" />
     <ErrorNote message={error} />
     {data && <div className="form-page"><Form key={saved} label="Save settings" submit={async f => {
-      await api("/settings", "PUT", { jobHistoryDays: number(f, "jobs"), auditDays: number(f, "audit"), approvalDevices: number(f, "approval") });
+      await api("/settings", "PUT", { jobHistoryDays: number(f, "jobs"), auditDays: number(f, "audit"), approvalDevices: number(f, "approval"),
+        agentUpdates: f.get("updates") !== "off", agentPilotGroupId: f.get("updates") === "group" ? f.get("pilot") : null, agentPilotDays: number(f, "pilotDays") ?? data.agentPilotDays });
       reload(); setSaved(n => n + 1);
     }}>
       <section className="panel"><h2>Second approval</h2>
         <Field label="Ask another administrator from this many devices" hint="For scripts and software deployments. A deployment that also covers later devices always needs it. Leave empty to turn it off.">
           <input name="approval" type="number" min={1} max={100000} defaultValue={data.approvalDevices ?? ""} /></Field></section>
+      <AgentUpdates settings={data} />
       <section className="panel"><h2>History</h2><div className="pair">
         <Field label="Keep results for (days)" hint="Questions, actions, deployments and patching history. Leave empty to keep everything."><input name="jobs" type="number" min={7} max={3650} defaultValue={data.jobHistoryDays ?? ""} /></Field>
         <Field label="Keep the audit log for (days)" hint="At least 365. Leave empty to keep everything."><input name="audit" type="number" min={365} max={3650} defaultValue={data.auditDays ?? ""} /></Field></div></section>
     </Form>{saved > 0 && <p role="status">Settings saved.</p>}</div>}
   </>;
+}
+
+function AgentUpdates({ settings }: { settings: Settings }) {
+  const { data: agents, reload } = useApi<AgentStatus>("/agents", 15);
+  const { data: groups } = useApi<DeviceGroup[]>("/groups");
+  const [mode, setMode] = useState(!settings.agentUpdates ? "off" : settings.agentPilotGroupId ? "group" : "all");
+  const [error, setError] = useState<string>();
+  const option = (value: string, text: string) => <label className="check"><input type="radio" name="updates" value={value} checked={mode === value} disabled={value === "group" && !groups?.length} onChange={() => setMode(value)} />{text}</label>;
+  return <section className="panel"><h2>Agent updates</h2>
+    {agents && <p>{agents.version ? <>This server comes with agent {agents.version}. {agents.current.toLocaleString()} of {agents.total.toLocaleString()} devices run it{agents.updating > 0 && <>, {agents.updating} are updating now</>}.</> : "This server has no agent installers."}
+      {agents.manual > 0 && ` ${agents.manual.toLocaleString()} ${agents.manual === 1 ? "device has an agent" : "devices have agents"} older than 0.8.0, which cannot update themselves. Install the new agent there with your usual tool.`}</p>}
+    {option("off", "Do not update agents")}{option("group", "Update a test group first, then the others")}{option("all", "Update all devices")}
+    {mode === "group" && groups && <div className="pair"><Field label="Test group"><select name="pilot" defaultValue={settings.agentPilotGroupId ?? ""} required><option value="">Choose a group</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+      <Field label="Days before the others follow" hint="Only if no device of the test group had a problem"><input name="pilotDays" type="number" min={0} max={60} required defaultValue={settings.agentPilotDays} /></Field></div>}
+    <p className="muted">A device that cannot reach the server with the new agent goes back to the old one by itself.</p>
+    <ErrorNote message={error} />
+    {agents && agents.failed.length > 0 && <><h3>Could not be updated</h3><ul>{agents.failed.map(d => <li key={d.id}><Link to={`/devices/${d.id}`}>{d.hostname}</Link>: {d.error}</li>)}</ul>
+      <button type="button" onClick={() => api("/agents/retry", "POST").then(() => reload(), (e: Error) => setError(e.message))}>Try again on these devices</button></>}
+  </section>;
 }
 
 export function Audit() {

@@ -72,12 +72,22 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
         catch (ObjectDisposedException) { } // It finished at this moment.
     }
 
+    private volatile bool _paused;
+    /// <summary>Stops accepting work, so that the agent can be replaced. Returns false while something is running.</summary>
+    public bool TryPause()
+    {
+        _paused = true;
+        return _running.IsEmpty || (_paused = false);
+    }
+    public void Resume() => _paused = false;
+
     private void Accept(JobOrder order, CancellationToken stop)
     {
-        if (updater.Restarting && !order.Question) return; // The server sends it again after a minute.
+        if (_paused || (updater.Restarting && !order.Question)) return; // The server sends it again after a minute.
         // The server sends an order again when it saw no answer, so knowing it already is normal.
         var path = PathOf(order);
         if (File.Exists(path) || File.Exists(Path.Combine(_directory, $"{order.JobId}.json")) || !_running.TryAdd(path, 0)) return;
+        if (_paused) { _running.TryRemove(path, out _); return; }
         _ = Task.Run(async () =>
         {
             try { await HandleAsync(order, path, stop); }

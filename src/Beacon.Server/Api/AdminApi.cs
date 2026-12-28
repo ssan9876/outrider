@@ -310,7 +310,7 @@ public static class AdminApi
         {
             directory, d.Id, d.Hostname, d.Status, online = d.LastSeenAt > DateTimeOffset.UtcNow - options.OnlineWindow, d.LastSeenAt, d.EnrolledAt,
             d.EnrolledWith, d.BootTime, d.LastIp, d.LoggedOnUser, d.OsName, d.OsVersion, d.OsBuild, d.Architecture, d.Domain,
-            d.Manufacturer, d.Model, d.SerialNumber, d.HardwareId, d.AgentVersion, d.Tags, d.InventoryAt, duplicates,
+            d.Manufacturer, d.Model, d.SerialNumber, d.HardwareId, d.AgentVersion, d.AgentUpdateError, d.AgentUpdateVersion, d.Tags, d.InventoryAt, duplicates,
             inventory = d.InventoryJson is null ? null : JsonSerializer.Deserialize<Inventory>(d.InventoryJson, JsonSerializerOptions.Web),
             software = d.Software.Select(s => new { s.Name, s.Version, s.Publisher, s.InstallDate }),
         });

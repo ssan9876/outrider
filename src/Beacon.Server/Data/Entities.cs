@@ -63,6 +63,10 @@ public sealed class Device
     /// <summary>Issued by a renewal but not used yet. The old certificate works until this one is seen.</summary>
     public string? NextCertThumbprint { get; set; }
     public string AgentVersion { get; set; } = "";
+    /// <summary>The agent version this device was last told to install, until it runs it.</summary>
+    public string? AgentUpdateVersion { get; set; }
+    public DateTimeOffset? AgentUpdateAt { get; set; }
+    public string? AgentUpdateError { get; set; }
     public List<string> Tags { get; set; } = [];
     public string? EnrolledWith { get; set; }
     /// <summary>Copied from the enrollment key.</summary>
@@ -411,6 +415,15 @@ public sealed class ServerSettings
     public int? AuditDays { get; set; }
     /// <summary>Scripts and deployments for at least this many devices need a second administrator. Null means never.</summary>
     public int? ApprovalDevices { get; set; }
+
+    /// <summary>Agents replace themselves with the version that belongs to this server.</summary>
+    public bool AgentUpdates { get; set; }
+    /// <summary>These devices go first. The others follow after some days without problems. Null means everyone at once.</summary>
+    public Guid? AgentPilotGroupId { get; set; }
+    public int AgentPilotDays { get; set; } = 2;
+    /// <summary>When the first device of that group ran this version.</summary>
+    public string? AgentPilotVersion { get; set; }
+    public DateTimeOffset? AgentPilotAt { get; set; }
 }
 
 public sealed class AuditEntry

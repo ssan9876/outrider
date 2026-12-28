@@ -23,7 +23,7 @@ export interface DashboardData {
 }
 export interface DeviceRow {
   id: string; hostname: string; status: DeviceStatus; online: boolean; lastSeenAt?: string; osName?: string; osVersion?: string;
-  loggedOnUser?: string; lastIp?: string; tags: string[]; agentVersion: string; lowestDiskFreePercent?: number; duplicate: boolean;
+  loggedOnUser?: string; lastIp?: string; tags: string[]; agentVersion: string; agentUpdateError?: string; agentUpdateVersion?: string; lowestDiskFreePercent?: number; duplicate: boolean;
 }
 export interface DeviceList { total: number; page: number; pageSize: number; items: DeviceRow[] }
 export interface Inventory {
@@ -63,7 +63,8 @@ export interface TargetPreview { text: string; count: number; online: number; ou
 export interface Script { id: string; builtIn: boolean; name: string; description: string; body: string; timeoutSeconds: number; updatedAt?: string; updatedBy?: string }
 export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; endedAt?: string; endReason?: string; awaitingApproval: boolean; counts: Record<string, number> }
 export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
-export interface Settings { jobHistoryDays?: number | null; auditDays?: number | null; approvalDevices?: number | null }
+export interface Settings { jobHistoryDays?: number | null; auditDays?: number | null; approvalDevices?: number | null; agentUpdates: boolean; agentPilotGroupId?: string | null; agentPilotDays: number }
+export interface AgentStatus { version?: string; total: number; current: number; manual: number; updating: number; failed: { id: string; hostname: string; error: string; version: string }[] }
 export interface WaitingJob { id: string; kind: JobKind; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; devices: number }
 export interface Job extends JobSummary { openMinutes: number; approvedBy?: string; stopRequestedAt?: string; kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
   packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null;

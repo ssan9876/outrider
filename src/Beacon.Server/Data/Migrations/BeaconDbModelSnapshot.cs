@@ -64,6 +64,15 @@ namespace Beacon.Server.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("AgentUpdateAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AgentUpdateError")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AgentUpdateVersion")
+                        .HasColumnType("text");
+
                     b.Property<string>("AgentVersion")
                         .IsRequired()
                         .HasColumnType("text");
@@ -844,6 +853,21 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<int>("Id")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("AgentPilotAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("AgentPilotDays")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("AgentPilotGroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AgentPilotVersion")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("AgentUpdates")
+                        .HasColumnType("boolean");
+
                     b.Property<int?>("ApprovalDevices")
                         .HasColumnType("integer");
 
@@ -864,6 +888,8 @@ namespace Beacon.Server.Data.Migrations
                         new
                         {
                             Id = 1,
+                            AgentPilotDays = 2,
+                            AgentUpdates = false,
                             JobHistoryDays = 180
                         });
                 });
