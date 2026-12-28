@@ -186,6 +186,10 @@ public static class AdminApi
         var total = await active.CountAsync();
         var week = DateTimeOffset.UtcNow.AddDays(-7);
         var online = await active.CountAsync(d => d.LastSeenAt > cutoff);
+        var missing = await PatchApi.MissingSecurity(db, active).Select(d => d.Id).ToHashSetAsync();
+        // One mark per device. Beyond this many the picture stops being readable, so the console leaves it out.
+        var fleet = total > 3000 ? [] : await active.OrderBy(d => d.Hostname)
+            .Select(d => new { d.Id, d.Hostname, online = d.LastSeenAt > cutoff, restart = d.RestartPending, lowDisk = d.LowestDiskFreePercent < 10 }).ToListAsync();
         return Results.Ok(new
         {
             total,
@@ -198,7 +202,8 @@ public static class AdminApi
             failedInstalls = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Deployment)),
             appRequests = await db.PortalRequests.CountAsync(r => r.State == PortalRequestState.Waiting),
-            missingSecurity = await PatchApi.MissingSecurity(db, active).CountAsync(),
+            missingSecurity = missing.Count,
+            fleet = fleet.Select(d => new { d.Id, d.Hostname, d.online, d.restart, d.lowDisk, unpatched = missing.Contains(d.Id) }),
             restartPending = await active.CountAsync(d => d.RestartPending),
             lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
             operatingSystems = await active.GroupBy(d => d.OsName ?? "Unknown")

@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
-  --plane: light-dark(#f9f9f9, #0b0b0b); --surface: light-dark(#fff, #191919); --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#5f5f5f, #a6a6a6);
-  --line: light-dark(#e0e0e0, #303030); --control-line: light-dark(#8a8a8a, #707070); --accent: light-dark(#1b64be, #6aabf1); --fill: #1b64be;
+  --plane: light-dark(#f2f6f6, #0b1113); --surface: light-dark(#fff, #131b1e); --ink: light-dark(#10211f, #e9f0f1); --ink-2: light-dark(#53666b, #97a9ae);
+  --line: light-dark(#dbe4e6, #27343a); --control-line: light-dark(#7c8d92, #66787e); --accent: light-dark(#0b6578, #63c3d6); --fill: #0b6578;
   --good: light-dark(#0a7d1c, #4fcf65); --bad: light-dark(#b32425, #f08a8a); --warning: #fbb315;
 }
 * { box-sizing: border-box; }

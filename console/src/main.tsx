@@ -12,6 +12,8 @@ import { PatchingPage } from "./Patching";
 import { Groups } from "./Targets";
 import { Audit, Enrollment, Users } from "./Admin";
 import { ErrorNote, PageHead } from "./ui";
+import "@fontsource/barlow-semi-condensed/latin-500.css";
+import "@fontsource/barlow-semi-condensed/latin-600.css";
 import "./styles.css";
 
 type Session = { kind: "loading" } | { kind: "setup" } | { kind: "login" } | { kind: "error"; message: string } | { kind: "in"; me: Me };

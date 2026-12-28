@@ -15,7 +15,9 @@ export interface DirectoryComputers {
 export type DeviceStatus = "Pending" | "Active" | "Revoked";
 export interface Count { name: string; count: number }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target?: string; detail?: string; ip?: string }
+export interface FleetDevice { id: string; hostname: string; online: boolean; restart: boolean; lowDisk: boolean; unpatched: boolean }
 export interface DashboardData {
+  fleet: FleetDevice[];
   total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; appRequests: number; missingSecurity: number; restartPending: number; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }

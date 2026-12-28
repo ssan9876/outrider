@@ -138,6 +138,8 @@ Keep a local administrator for when the domain is unavailable; Outrider does not
 is supported per server. If the domain's own CA issued its certificate, renewals are accepted automatically.
 
 ## Development
+The console bundles the Barlow Semi Condensed typeface (SIL Open Font License 1.1), so it needs no internet access.
+
 Smart App Control on Windows blocks unsigned local builds, so development uses the `tanium-lab` WSL distro:
 ```
 wsl -d tanium-lab -u root -- bash deploy/linux-dev.sh test
