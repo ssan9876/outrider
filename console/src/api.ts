@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 export type Role = "Viewer" | "Operator" | "Administrator";
-export interface Me { username: string; role: Role; directory: boolean }
+export interface Me { username: string; role: Role; directory: boolean; mfa: boolean; mfaRequired: boolean; recoveryCodes: number }
 export interface DirectoryStatus { connected: boolean; domain?: string; lastSyncAt?: string; lastError?: string }
 export interface DirectorySettings {
   server: string; account: string; adminGroup?: string; operatorGroup?: string; viewerGroup?: string; syncMinutes: number;
@@ -44,7 +44,7 @@ export interface EnrollmentKey {
   createdAt: string; createdBy: string; expiresAt: string; revokedAt?: string;
 }
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
-export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; createdAt: string; lastLoginAt?: string }
+export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; mfa: boolean; createdAt: string; lastLoginAt?: string }
 
 export type JobKind = "Question" | "Action" | "Deployment" | "Patching";
 export type DetectionKind = "Program" | "File" | "Script";

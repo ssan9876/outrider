@@ -9,6 +9,7 @@ using Beacon.Server.Jobs;
 using Beacon.Server.Security;
 using Beacon.Server.Software;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,19 @@ namespace Beacon.Server;
 
 public static class ServerApp
 {
+    /// <summary>The settings the installed service uses, for commands that run beside it.</summary>
+    public static ServerOptions ReadOptions()
+    {
+        var environment = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+        var configuration = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(ServerOptions.ResolveDataDirectory(environment["Beacon:DataDirectory"]), "settings.json"), optional: true)
+            .AddEnvironmentVariables().Build();
+        var options = new ServerOptions();
+        configuration.GetSection("Beacon").Bind(options);
+        options.ApplyDefaults();
+        return options;
+    }
+
     public static WebApplication Build(string[] args)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -65,8 +79,10 @@ public static class ServerApp
             o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
         });
         builder.Services.AddAuthorizationBuilder()
-            .AddPolicy(AdminApi.OperatorPolicy, p => p.RequireRole(nameof(UserRole.Operator), nameof(UserRole.Administrator)))
-            .AddPolicy(AdminApi.AdminPolicy, p => p.RequireRole(nameof(UserRole.Administrator)));
+            .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireAssertion(AdminApi.HasFullAccess).Build())
+            .AddPolicy(AdminApi.SessionPolicy, p => p.RequireAuthenticatedUser())
+            .AddPolicy(AdminApi.OperatorPolicy, p => p.RequireRole(nameof(UserRole.Operator), nameof(UserRole.Administrator)).RequireAssertion(AdminApi.HasFullAccess))
+            .AddPolicy(AdminApi.AdminPolicy, p => p.RequireRole(nameof(UserRole.Administrator)).RequireAssertion(AdminApi.HasFullAccess));
 
         builder.Services.AddRateLimiter(o =>
         {

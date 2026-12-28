@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Beacon.Server.ActiveDirectory;
 using Beacon.Server.Data;
+using Beacon.Server.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -228,6 +229,29 @@ public sealed class DirectoryTests(ServerFixture server) : IClassFixture<ServerF
         Assert.Equal(HttpStatusCode.Unauthorized, (await vera.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn("leaver", Password)).Response.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn("vera", Password)).Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Domain_people_can_add_an_authenticator_app()
+    {
+        var (client, _) = await SignedIn("vera");
+        var start = await (await client.PostAsync("/api/auth/mfa/start", null)).Content.ReadFromJsonAsync<JsonElement>();
+        var secret = Totp.FromBase32(start.GetProperty("secret").GetString()!);
+        string Code(int later) => Totp.Code(secret, Totp.Step(DateTimeOffset.UtcNow) + later);
+        try
+        {
+            (await client.PostAsJsonAsync("/api/auth/mfa/confirm", new { ticket = start.GetProperty("ticket").GetString(), code = Code(0) })).EnsureSuccessStatusCode();
+            var (again, response) = await SignIn("vera", Password);
+            var ticket = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("ticket").GetString();
+            Assert.Equal(HttpStatusCode.Unauthorized, (await again.GetAsync("/api/auth/me")).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await again.PostAsJsonAsync("/api/auth/login/code", new { ticket, code = Code(1) })).StatusCode);
+            Assert.True((await again.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("mfa").GetBoolean());
+        }
+        finally
+        {
+            await using var scope = server.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<BeaconDb>().Users.ExecuteUpdateAsync(s => s.SetProperty(u => u.MfaEnabledAt, (DateTimeOffset?)null));
+        }
     }
 
     [Fact]

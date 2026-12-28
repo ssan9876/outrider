@@ -24,6 +24,13 @@ public sealed class User
     public Guid? DirectoryId { get; set; }
     /// <summary>When the domain last confirmed this person's role.</summary>
     public DateTimeOffset? DirectoryCheckedAt { get; set; }
+    /// <summary>The authenticator app's secret, encrypted with the server's keys.</summary>
+    public string? MfaSecret { get; set; }
+    public DateTimeOffset? MfaEnabledAt { get; set; }
+    /// <summary>The time step of the last accepted code, so that no code works twice.</summary>
+    public long MfaLastStep { get; set; }
+    /// <summary>SHA-256 of each unused recovery code.</summary>
+    public List<string> RecoveryCodeHashes { get; set; } = [];
 }
 
 public sealed class EnrollmentKey

@@ -61,13 +61,17 @@ const RoleSelect = ({ value }: { value?: Role }) => <Field label="Role"><select 
 export function Users({ me }: { me: Me }) {
   const { data, error, reload } = useApi<UserRow[]>("/users");
   const [editing, setEditing] = useState<UserRow | "new">();
+  const [resetting, setResetting] = useState<UserRow>();
   const close = () => setEditing(undefined);
   return <>
     <PageHead title="Users" note="Domain accounts appear here after their first sign-in. Their role comes from their domain group."><button className="primary" onClick={() => setEditing("new")}>Add user</button></PageHead>
     <ErrorNote message={error} />
-    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Type</th><th>Role</th><th>State</th><th>Last sign-in</th><th /></tr></thead>
-      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.directory ? "Domain" : "Local"}</td><td>{u.role}</td><td>{u.disabled ? (u.directory ? "Blocked" : "Disabled") : "Enabled"}</td><td>{ago(u.lastLoginAt)}</td>
-        <td>{u.username !== me.username && <button className="quiet" onClick={() => setEditing(u)}>Edit</button>}</td></tr>)}</tbody></table></div>}
+    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Type</th><th>Role</th><th>State</th><th>Authenticator app</th><th>Last sign-in</th><th /></tr></thead>
+      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.directory ? "Domain" : "Local"}</td><td>{u.role}</td><td>{u.disabled ? (u.directory ? "Blocked" : "Disabled") : "Enabled"}</td><td>{u.mfa ? "On" : "Not set up"}</td><td>{ago(u.lastLoginAt)}</td>
+        <td>{u.username !== me.username && <><button className="quiet" onClick={() => setEditing(u)}>Edit</button>{u.mfa && <button className="quiet" onClick={() => setResetting(u)}>Lost phone</button>}</>}</td></tr>)}</tbody></table></div>}
+    {resetting && <Dialog title={`Reset the authenticator app of ${resetting.username}?`} close={() => setResetting(undefined)}>
+      <p>Until they set up a new phone, their password alone starts the sign-in. Make sure the request really comes from them.</p>
+      <Form label="Reset" cancel={() => setResetting(undefined)} submit={async () => { await api(`/users/${resetting.id}/reset-mfa`, "POST"); setResetting(undefined); reload(); }}>{null}</Form></Dialog>}
     {editing === "new" && <Dialog title="Add user" close={close}><Form label="Add user" cancel={close} submit={async f => {
       await api("/users", "POST", { username: f.get("username"), password: f.get("password"), role: f.get("role") }); close(); reload();
     }}><Field label="Username"><input name="username" required autoFocus autoComplete="off" /></Field>

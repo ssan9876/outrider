@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router";
 import { api, ApiError, type Me } from "./api";
-import { ChangePassword, Login, Setup } from "./Auth";
+import { Account, Login, MfaRequired, Setup } from "./Auth";
 import { Dashboard } from "./Dashboard";
 import { DeviceDetailPage, Devices } from "./Devices";
 import { DirectoryPage } from "./Directory";
@@ -40,11 +40,14 @@ function App() {
     case "setup": return <Setup done={refresh} />;
     case "login": return <Login done={refresh} />;
     case "error": return <main className="auth"><ErrorNote message={session.message} /><button onClick={refresh}>Try again</button></main>;
-    case "in": return <Shell me={session.me} signOut={() => api("/auth/logout", "POST").finally(refresh)} />;
+    case "in": {
+      const signOut = () => api("/auth/logout", "POST").finally(refresh);
+      return session.me.mfaRequired && !session.me.mfa ? <MfaRequired done={refresh} signOut={signOut} /> : <Shell me={session.me} refresh={refresh} signOut={signOut} />;
+    }
   }
 }
 
-function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
+function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut: () => void }) {
   const admin = me.role === "Administrator", operator = me.role !== "Viewer";
   const { pathname } = useLocation();
   useEffect(() => { void window.scrollTo(0, 0); }, [pathname]);
@@ -61,8 +64,7 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
       {operator && <NavLink to="/scripts">Scripts</NavLink>}
       <NavLink to="/directory">Active Directory</NavLink>
       {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink></>}
-      <div className="account">{me.directory ? <div className="who"><strong>{me.username}</strong><small>{me.role}</small></div>
-        : <NavLink to="/password"><strong>{me.username}</strong><small>{me.role}</small></NavLink>}
+      <div className="account"><NavLink to="/account"><strong>{me.username}</strong><small>{me.role}</small></NavLink>
         <button className="quiet" onClick={signOut}>Sign out</button></div>
     </nav>
     <main>
@@ -82,7 +84,7 @@ function Shell({ me, signOut }: { me: Me; signOut: () => void }) {
         <Route path="/groups" element={<Groups role={me.role} />} />
         {operator && <Route path="/scripts" element={<Scripts admin={admin} />} />}
         <Route path="/directory" element={<DirectoryPage admin={admin} />} />
-        {!me.directory && <Route path="/password" element={<ChangePassword />} />}
+        <Route path="/account" element={<Account me={me} refresh={refresh} />} />
         {admin && <><Route path="/enrollment" element={<Enrollment />} />
           <Route path="/users" element={<Users me={me} />} /><Route path="/audit" element={<Audit />} /></>}
         <Route path="*" element={<PageHead title="Page not found" note="Choose a page from the menu." />} />

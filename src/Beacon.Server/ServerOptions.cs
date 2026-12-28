@@ -16,6 +16,9 @@ public sealed class ServerOptions
     public string ConsoleCertificatePath { get; set; } = "";
     public string ConsoleCertificatePassword { get; set; } = "";
 
+    /// <summary>Administrators and operators must use an authenticator app. Only this file can turn it off, not the console.</summary>
+    public bool RequireMfa { get; set; } = true;
+
     /// <summary>Limits what all devices together download, so a deployment does not fill the network. 0 means no limit.</summary>
     public int DownloadMegabitsPerSecond { get; set; }
     /// <summary>Further devices wait their turn.</summary>

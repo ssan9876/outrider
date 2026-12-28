@@ -7,6 +7,7 @@ using Beacon.Server.Data;
 using Beacon.Server.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,6 +25,8 @@ public sealed record MergeRequest(Guid IntoId);
 
 public static class AdminApi
 {
+    /// <summary>Signed in, but perhaps still without the authenticator app that the role needs. Only for managing one's own sign-in.</summary>
+    public const string SessionPolicy = "session";
     public const string OperatorPolicy = "operator";
     public const string AdminPolicy = "admin";
     private const int MaxFailedLogins = 5;
@@ -38,10 +41,15 @@ public static class AdminApi
         open.MapPost("/setup", Setup).RequireRateLimiting("login");
         open.MapPost("/auth/login", Login).RequireRateLimiting("login");
 
+        var session = app.MapGroup("/api").RequireAuthorization(SessionPolicy);
+        session.MapGet("/auth/me", async (BeaconDb db, ServerOptions options, HttpContext http) => await db.Users.Where(u => u.Id == http.UserId()).Select(u => new
+        {
+            u.Username, u.Role, directory = u.DirectoryId != null, mfa = u.MfaEnabledAt != null, mfaRequired = MfaApi.Required(options, u.Role), recoveryCodes = u.RecoveryCodeHashes.Count,
+        }).SingleAsync());
+        session.MapPost("/auth/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
+        session.MapPost("/auth/password", ChangePassword).RequireRateLimiting("login");
+
         var api = app.MapGroup("/api").RequireAuthorization();
-        api.MapGet("/auth/me", (ClaimsPrincipal u) => new { username = u.Identity!.Name, role = u.FindFirstValue(ClaimTypes.Role), directory = u.HasClaim("directory", "true") });
-        api.MapPost("/auth/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
-        api.MapPost("/auth/password", ChangePassword).RequireRateLimiting("login");
         api.MapGet("/dashboard", Dashboard);
         api.MapGet("/devices", ListDevices);
         api.MapGet("/devices/{id:guid}", GetDevice);
@@ -53,6 +61,7 @@ public static class AdminApi
         api.MapDelete("/devices/{id:guid}", DeleteDevice).RequireAuthorization(AdminPolicy);
 
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
+        MfaApi.Map(open, session, admin);
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
         SoftwareApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
@@ -63,7 +72,7 @@ public static class AdminApi
         admin.MapPost("/enrollment-keys", CreateKey);
         admin.MapPost("/enrollment-keys/{id:guid}/revoke", RevokeKey);
         admin.MapGet("/users", async (BeaconDb db) => await db.Users.OrderBy(u => u.NormalizedUsername)
-            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt, directory = u.DirectoryId != null }).ToListAsync());
+            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt, directory = u.DirectoryId != null, mfa = u.MfaEnabledAt != null }).ToListAsync());
         admin.MapPost("/users", CreateUser);
         admin.MapPut("/users/{id:guid}", UpdateUser);
         admin.MapGet("/audit", async (BeaconDb db, long? before) => await db.Audit.AsNoTracking()
@@ -111,32 +120,50 @@ public static class AdminApi
                 await db.SaveChangesAsync();
                 return Problem(domain.Message ?? failed, 401);
             }
-            domain.User.LastLoginAt = now;
-            db.AddAudit(domain.User.Username, "user.login", detail: "Active Directory", ip: http.ClientIp());
             await db.SaveChangesAsync();
-            await SignIn(http, domain.User);
-            return Results.NoContent();
+            // The domain counts wrong passwords. This lock is for wrong codes.
+            if (domain.User.LockedUntil > now) return Problem(failed, 401);
+            return await PasswordAccepted(db, http, domain.User, "Active Directory");
         }
         if (user.Disabled || user.LockedUntil > now || result == PasswordVerificationResult.Failed)
         {
-            if (!user.Disabled && !(user.LockedUntil > now) && ++user.FailedLogins >= MaxFailedLogins)
-            {
-                user.LockedUntil = now.AddMinutes(15);
-                user.FailedLogins = 0;
-                db.AddAudit(user.Username, "user.locked", user.Username, "Too many failed sign-ins", http.ClientIp());
-            }
+            if (!user.Disabled && !(user.LockedUntil > now)) CountFailure(db, user, http);
             db.AddAudit(name, "user.login-failed", ip: http.ClientIp());
             await db.SaveChangesAsync();
             return Problem(failed, 401);
         }
         if (result == PasswordVerificationResult.SuccessRehashNeeded) user.PasswordHash = Hasher.HashPassword(user, request.Password!);
+        return await PasswordAccepted(db, http, user, null);
+    }
+
+    private static async Task<IResult> PasswordAccepted(BeaconDb db, HttpContext http, User user, string? detail)
+    {
+        if (MfaApi.Challenge(http, user) is { } challenge)
+        {
+            // Failures are not forgotten yet, or someone with the password could guess codes without end.
+            await db.SaveChangesAsync();
+            return Results.Ok(challenge);
+        }
+        await CompleteLogin(db, http, user, detail);
+        return Results.NoContent();
+    }
+
+    public static async Task CompleteLogin(BeaconDb db, HttpContext http, User user, string? detail)
+    {
         user.FailedLogins = 0;
         user.LockedUntil = null;
-        user.LastLoginAt = now;
-        db.AddAudit(user.Username, "user.login", ip: http.ClientIp());
+        user.LastLoginAt = DateTimeOffset.UtcNow;
+        db.AddAudit(user.Username, "user.login", detail: detail, ip: http.ClientIp());
         await db.SaveChangesAsync();
         await SignIn(http, user);
-        return Results.NoContent();
+    }
+
+    public static void CountFailure(BeaconDb db, User user, HttpContext http)
+    {
+        if (++user.FailedLogins < MaxFailedLogins) return;
+        user.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(15);
+        user.FailedLogins = 0;
+        db.AddAudit(user.Username, "user.locked", user.Username, "Too many failed sign-ins", http.ClientIp());
     }
 
     private static async Task<IResult> ChangePassword(ChangePasswordRequest request, BeaconDb db, HttpContext http)
@@ -155,7 +182,7 @@ public static class AdminApi
         return Results.NoContent();
     }
 
-    private static Task SignIn(HttpContext http, User user) => http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity(
+    public static Task SignIn(HttpContext http, User user) => http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity(
     [
         new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
         new Claim(ClaimTypes.Name, user.Username),
@@ -164,6 +191,9 @@ public static class AdminApi
         new Claim("directory", user.DirectoryId is null ? "false" : "true"),
     ], CookieAuthenticationDefaults.AuthenticationScheme)));
 
+    private static readonly object FullAccess = new();
+    public static bool HasFullAccess(AuthorizationHandlerContext context) => context.Resource is HttpContext http && http.Items[FullAccess] is true;
+
     /// <summary>Runs on every request, so disabling a user or changing a role takes effect immediately.</summary>
     public static async Task ValidateSession(CookieValidatePrincipalContext context)
     {
@@ -171,8 +201,15 @@ public static class AdminApi
         _ = Guid.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var id);
         _ = Guid.TryParse(context.Principal?.FindFirstValue("stamp"), out var stamp);
         var confirmed = DateTimeOffset.UtcNow - DirectoryService.MaxUnconfirmed;
-        if (await db.Users.AnyAsync(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp
-            && (u.DirectoryId == null || u.DirectoryCheckedAt > confirmed))) return;
+        var user = await db.Users.Where(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp
+            && (u.DirectoryId == null || u.DirectoryCheckedAt > confirmed)).Select(u => new { u.Role, mfa = u.MfaEnabledAt != null }).SingleOrDefaultAsync();
+        if (user is not null)
+        {
+            // Kept per request rather than in the cookie, so it cannot go stale. Setting up the app replaces the stamp, so a
+            // session of someone who has one did sign in with a code.
+            context.HttpContext.Items[FullAccess] = user.mfa || !MfaApi.Required(context.HttpContext.RequestServices.GetRequiredService<ServerOptions>(), user.Role);
+            return;
+        }
         context.RejectPrincipal();
         await context.HttpContext.SignOutAsync();
     }

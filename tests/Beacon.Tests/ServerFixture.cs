@@ -12,9 +12,11 @@ using Npgsql;
 namespace Beacon.Tests;
 
 /// <summary>Runs the real server on spare ports with its own temporary database. Needs BEACON_TEST_DB.</summary>
-public sealed class ServerFixture : IAsyncLifetime
+public class ServerFixture : IAsyncLifetime
 {
     public const string AdminPassword = "correct horse battery";
+    /// <summary>Off for most tests, so that they can sign in in one step.</summary>
+    protected virtual bool RequireMfa => false;
     private readonly string _admin = Environment.GetEnvironmentVariable("BEACON_TEST_DB")
         ?? throw new InvalidOperationException("Set BEACON_TEST_DB to a PostgreSQL connection string whose user can create databases.");
     private readonly string _name = $"beacon_test_{Guid.NewGuid():N}";
@@ -32,7 +34,7 @@ public sealed class ServerFixture : IAsyncLifetime
         await Sql($"CREATE DATABASE {_name}");
         var database = new NpgsqlConnectionStringBuilder(_admin) { Database = _name }.ConnectionString;
         _app = ServerApp.Build([$"--Beacon:Database={database}", $"--Beacon:DataDirectory={_directory}", "--Beacon:PublicHost=localhost",
-            $"--Beacon:ConsolePort={ConsolePort}", $"--Beacon:AgentPort={AgentPort}"]);
+            $"--Beacon:ConsolePort={ConsolePort}", $"--Beacon:AgentPort={AgentPort}", $"--Beacon:RequireMfa={RequireMfa}"]);
         await ServerApp.PrepareAsync(_app);
         await _app.StartAsync();
 

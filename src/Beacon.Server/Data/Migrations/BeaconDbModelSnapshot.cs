@@ -916,6 +916,15 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<DateTimeOffset?>("LockedUntil")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("MfaEnabledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("MfaLastStep")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("MfaSecret")
+                        .HasColumnType("text");
+
                     b.Property<string>("NormalizedUsername")
                         .IsRequired()
                         .HasColumnType("text");
@@ -923,6 +932,10 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.PrimitiveCollection<List<string>>("RecoveryCodeHashes")
+                        .IsRequired()
+                        .HasColumnType("text[]");
 
                     b.Property<string>("Role")
                         .IsRequired()
