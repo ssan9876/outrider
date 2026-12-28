@@ -52,38 +52,44 @@ function DevicePicker({ chosen, change }: { chosen: Map<string, string>; change:
   </div>;
 }
 
+type Needs = "software" | "patches";
+const tooOld = { software: "0.5, which cannot install software. It waits there until the agent is updated.", patches: "0.6, which cannot check for or install updates. Update the agent there first." };
+
 /** Counts the devices a target matches right now. The result belongs to exactly this target, or is undefined. */
-export function usePreview(target: Target | undefined, software = false) {
+export function usePreview(target: Target | undefined, needs?: Needs) {
   const key = target ? JSON.stringify(target) : "";
   const [version, setVersion] = useState(0);
   const [state, setState] = useState<{ key: string; data?: TargetPreview; error?: string }>({ key: "" });
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key), software }).then(
+    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key), software: needs === "software", patches: needs === "patches" }).then(
       data => { if (current) setState({ key, data }); }, (e: Error) => { if (current) setState({ key, error: e.message }); }), 300);
     return () => { current = false; clearTimeout(timer); };
-  }, [key, version, software]);
+  }, [key, version, needs]);
   const again = useCallback(() => setVersion(v => v + 1), []);
   return { ...(key && state.key === key ? { data: state.data, error: state.error } : {}), again };
 }
 
-export function PreviewNote({ preview, software = false }: { preview: { data?: TargetPreview; error?: string }; software?: boolean }) {
+export function PreviewNote({ preview, needs }: { preview: { data?: TargetPreview; error?: string }; needs?: Needs }) {
   const p = preview.data;
   if (!p) return <ErrorNote message={preview.error} />;
   return <div className="preview" role="status"><p><strong>{p.count === 0 ? "No active devices match" : `${devices(p.count)}, ${p.online.toLocaleString()} online now`}</strong>
     {p.count > 0 && <span className="muted">: {p.sample.join(", ")}{p.count > p.sample.length && ` and ${(p.count - p.sample.length).toLocaleString()} more`}</span>}</p>
-    {p.outdated > 0 && <p className="notice">{devices(p.outdated)} {p.outdated === 1 ? "has" : "have"} an agent older than {software ? "0.5, which cannot install software. It waits there until the agent is updated." : "0.4, which cannot receive questions or actions. Update the agent there first."}</p>}</div>;
+    {p.outdated > 0 && <p className="notice">{devices(p.outdated)} {p.outdated === 1 ? "has" : "have"} an agent older than {needs ? tooOld[needs] : "0.4, which cannot receive questions or actions. Update the agent there first."}</p>}</div>;
 }
 
 type Mode = "group" | "rules" | "devices" | "all";
 
 /** Lets someone say which devices something is for. Nothing is preselected unless they came here with devices in hand. */
-export function TargetPicker({ initial, change, groups }: { initial?: string[]; change: (target: Target | undefined) => void; groups: boolean }) {
+export function TargetPicker({ initial: seed, start, change, groups }: { initial?: string[]; start?: Target; change: (target: Target | undefined) => void; groups: boolean }) {
   const { data: list } = useApi<DeviceGroup[]>("/groups");
-  const [mode, setMode] = useState<Mode | undefined>(initial ? "devices" : groups ? undefined : "rules");
-  const [group, setGroup] = useState("");
-  const [rules, setRules] = useState([emptyRule]);
+  // The server also sends the parts that are not set, as null.
+  const saved = (start ?? {}) as { all?: boolean; groupId?: string | null; deviceIds?: string[] | null; rules?: GroupRule[] | null };
+  const [initial] = useState(seed ?? (saved.deviceIds ?? undefined));
+  const [mode, setMode] = useState<Mode | undefined>(initial ? "devices" : saved.groupId ? "group" : saved.rules ? "rules" : saved.all ? "all" : groups ? undefined : "rules");
+  const [group, setGroup] = useState(saved.groupId ?? "");
+  const [rules, setRules] = useState(saved.rules ?? [emptyRule]);
   const [chosen, setChosen] = useState<Map<string, string>>();
   const [error, setError] = useState<string>();
   const report = useRef(change);

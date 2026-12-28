@@ -8,11 +8,11 @@ using Microsoft.Extensions.Logging;
 namespace Beacon.Agent;
 
 /// <summary>
-/// Keeps a request open to the server, runs the scripts and installers it sends, and reports the results. Every order is written down before
+/// Keeps a request open to the server, runs the scripts, installers and updates it sends, and reports the results. Every order is written down before
 /// it starts. That way none runs twice, even after a crash or when the server sends it again, and no result is lost.
 /// </summary>
 /// <param name="softwareChanged">Called after an installation, so that the inventory is updated soon.</param>
-public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> connect, ILogger log, Action softwareChanged)
+public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> connect, WindowsUpdater updater, ILogger log, Action softwareChanged)
 {
     /// <summary>Result is null while the script runs. Reported entries stay until the order can no longer be valid.</summary>
     /// <param name="Preparing">Software only: nothing has been installed yet, so the attempt is not used up.</param>
@@ -61,6 +61,7 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
 
     private void Accept(JobOrder order, CancellationToken stop)
     {
+        if (updater.Restarting && !order.Question) return; // The server sends it again after a minute.
         // The server sends an order again when it saw no answer, so knowing it already is normal.
         var path = PathOf(order);
         if (File.Exists(path) || File.Exists(Path.Combine(_directory, $"{order.JobId}.json")) || !_running.TryAdd(path, 0)) return;
@@ -79,6 +80,7 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
         using var client = connect(config);
         var problem = order.Problem(store.LoadState()!.DeviceId, config.ServerCaPem, DateTimeOffset.UtcNow);
         var software = problem is null && order.Software is not null ? SoftwareOrder.Parse(order.Software) : null;
+        var patches = problem is null && order.Patches is not null ? PatchOrder.Parse(order.Patches) : null;
         if (order.Attempt < 1 || order.Attempt > (software?.MaxAttempts ?? 1)) problem ??= "It allows no further attempt.";
         if (problem is not null)
         {
@@ -86,7 +88,7 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
             await client.PostAsync(ResultUrl(order.JobId, order.Attempt), new JobResult(null, "", false, $"The agent refused this. {problem}", 0), stop);
             return;
         }
-        var entry = new Entry(order.JobId, order.ExpiresAt, null, false, order.Attempt, Preparing: software is not null);
+        var entry = new Entry(order.JobId, order.ExpiresAt, null, false, order.Attempt, Preparing: software is not null || patches is not null);
         Save(path, entry);
         if (!order.Question)
         {
@@ -98,6 +100,15 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
             }
             catch (HttpRequestException) { } // The order is valid, so a network fault does not stop it.
             log.LogInformation("Running job {JobId}.", order.JobId);
+        }
+        if (patches is not null)
+        {
+            var (outcome, restart) = await updater.RunAsync(order, patches, client, () => Save(path, entry = entry with { Preparing = false }), stop);
+            if (outcome.Patches?.Count > 0) softwareChanged();
+            if (restart) updater.ExpectRestart(patches.NoticeMinutes); // Before the result, because the server may answer it with more work.
+            await FinishAsync(client, path, entry, outcome, stop);
+            if (restart) updater.Restart(patches.NoticeMinutes);
+            return;
         }
         if (software is not null)
         {

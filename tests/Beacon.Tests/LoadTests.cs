@@ -8,6 +8,7 @@ using System.Text.Json;
 using Beacon.Contracts;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
+using Beacon.Server.Patching;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
@@ -132,6 +133,32 @@ public sealed class LoadTests(ServerFixture server, ITestOutputHelper output) : 
         output.WriteLine($"Most devices installing at once: {most}. Told to wait for a download: {busy} times");
         Assert.True(most <= 50);
         Assert.Equal(Devices, await Db(db => db.JobDevices.CountAsync(t => t.JobId == deployment && t.Status == JobDeviceStatus.Succeeded)));
+
+        // Every device reports the same new updates at once, as after a Patch Tuesday, and then one ring installs them.
+        await Db(db => db.Devices.ExecuteUpdateAsync(u => u.SetProperty(d => d.AgentVersion, "0.6.0")));
+        var missing = Enumerable.Range(0, 20).Select(n => new UpdateInfo(Guid.NewGuid(), $"Update {n}", $"KB{n}", UpdateCategories.Security, null, 1000, DateTimeOffset.UtcNow, false, false)).ToList();
+        await Measure("Update report, all at once", Devices, Devices, async i =>
+            (await devices[i].PostAsJsonAsync("/agent/patches", new PatchReport([.. missing.OrderBy(_ => Random.Shared.Next())], false, null, null, null))).EnsureSuccessStatusCode());
+        Assert.Equal(20 * Devices, await Db(db => db.DevicePatches.CountAsync()));
+        using var saved = await server.Admin.PostAsJsonAsync("/api/patching/rings", new { name = "Load", enabled = true, target = new { all = true }, days = new[] { 0, 1, 2, 3, 4, 5, 6 }, startMinute = 0, durationMinutes = 60, timeZone = "UTC", restart = "Never", noticeMinutes = 15, autoApprove = true });
+        Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+        clock.Restart();
+        await Db(async db => { await server.Services.GetRequiredService<PatchService>().SweepAsync(db, new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero).AddDays(1).AddMinutes(5), default); return 0; });
+        output.WriteLine($"Opening a window for every device: {clock.ElapsedMilliseconds} ms");
+        clock.Restart();
+        (await server.Admin.GetAsync("/api/patching/updates")).EnsureSuccessStatusCode();
+        output.WriteLine($"Update list: {clock.ElapsedMilliseconds} ms");
+        clock.Restart();
+        (await server.Admin.GetAsync("/api/patching/rings")).EnsureSuccessStatusCode();
+        output.WriteLine($"Ring list: {clock.ElapsedMilliseconds} ms");
+        await Measure("Updates delivered and reported", Devices, Devices, async i =>
+        {
+            using var work = await devices[i].PostAsJsonAsync("/agent/work", new { });
+            var order = Assert.Single((await work.Content.ReadFromJsonAsync<WorkResponse>())!.Jobs);
+            Assert.Equal(20, PatchOrder.Parse(order.Patches!).Updates.Count);
+            (await devices[i].PostAsJsonAsync($"/agent/jobs/{order.JobId}/result", new JobResult(null, "", false, null, 100, Succeeded: true, Patches: [.. missing.Select(m => new PatchOutcome(m.Id, true, null, false))]))).EnsureSuccessStatusCode();
+        });
+        Assert.Equal(20 * Devices, await Db(db => db.DevicePatches.CountAsync(p => p.State == PatchState.Installed)));
         foreach (var device in devices) device.Dispose();
     }
 

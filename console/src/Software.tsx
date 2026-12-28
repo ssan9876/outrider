@@ -125,7 +125,7 @@ export function Deploy() {
   const [ongoing, setOngoing] = useState(false);
   const [later, setLater] = useState(false);
   const [confirm, setConfirm] = useState<{ count: number; text: string; request: { startsAt?: string; ongoing: boolean } }>();
-  const preview = usePreview(target, true);
+  const preview = usePreview(target, "software");
   const count = preview.data?.count ?? 0;
   const fixed = !target || "deviceIds" in target;
   const future = ongoing && !fixed;
@@ -142,7 +142,7 @@ export function Deploy() {
         maxConcurrent: number("maxConcurrent"), stopAfterFailures: number("stopAfterFailures"), retries: number("retries") ?? 0, ongoing: future,
       } as { startsAt?: string; ongoing: boolean } });
     }}>
-      <section className="panel"><h2>Devices</h2><TargetPicker groups initial={seed} change={setTarget} /><PreviewNote preview={preview} software />
+      <section className="panel"><h2>Devices</h2><TargetPicker groups initial={seed} change={setTarget} /><PreviewNote preview={preview} needs="software" />
         {!fixed && <label className="check after"><input type="checkbox" checked={ongoing} onChange={e => setOngoing(e.target.checked)} />Also include devices that match later, such as newly imaged PCs</label>}</section>
       <section className="panel"><h2>Time</h2>
         <div className="choices" role="radiogroup" aria-label="Start"><label className="check"><input type="radio" name="when" checked={!later} onChange={() => setLater(false)} />Start now</label>

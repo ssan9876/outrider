@@ -18,8 +18,8 @@ const progress = (j: JobSummary): string => j.endedAt ? j.endReason ?? "Stopped"
   : Date.parse(j.expiresAt) < Date.now() ? "Waiting for last results" : "In progress";
 const scheduled = (j: JobSummary) => !j.endedAt && !!j.startsAt && Date.parse(j.startsAt) > Date.now();
 const watching = (j: JobSummary) => !j.endedAt && j.ongoing && Date.parse(j.expiresAt) > Date.now();
-const base = (kind: JobKind) => kind === "Question" ? "/questions" : kind === "Action" ? "/actions" : "/deployments";
-const home = (kind: JobKind): [string, string] => kind === "Question" ? ["/questions", "Questions"] : kind === "Action" ? ["/actions", "Actions"] : ["/software?tab=deployments", "Deployments"];
+const base = (kind: JobKind) => kind === "Question" ? "/questions" : kind === "Action" ? "/actions" : kind === "Patching" ? "/patch-runs" : "/deployments";
+const home = (kind: JobKind): [string, string] => kind === "Question" ? ["/questions", "Questions"] : kind === "Action" ? ["/actions", "Actions"] : kind === "Patching" ? ["/patching?tab=history", "Patching history"] : ["/software?tab=deployments", "Deployments"];
 const Back = ({ kind }: { kind: JobKind }) => <Link className="back" to={home(kind)[0]}>{home(kind)[1]}</Link>;
 const duration = (ms: number) => ms < 1000 ? "Under 1 s" : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
 
@@ -40,7 +40,7 @@ export function JobTable({ kind }: { kind: JobKind }) {
   const { data, error } = useApi<JobList>(`/jobs?kind=${kind}&page=${page}`, 10);
   return <>
     <ErrorNote message={error} />
-    {data && (data.items.length === 0 ? <section className="panel empty"><p>{question ? "No questions asked yet." : kind === "Action" ? "No actions started yet." : "Nothing deployed yet. Choose Deploy beside something in the library."}</p></section> :
+    {data && (data.items.length === 0 ? <section className="panel empty"><p>{question ? "No questions asked yet." : kind === "Action" ? "No actions started yet." : kind === "Patching" ? "Nothing installed yet. Installations appear here when a maintenance window opens." : "Nothing deployed yet. Choose Deploy beside something in the library."}</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>For</th><th>State</th><th>{question ? "Answered" : "Succeeded"}</th><th>Failed</th><th>Started</th></tr></thead>
         <tbody>{data.items.map(j => <tr key={j.id}><td><Link to={`${base(kind)}/${j.id}`}>{j.name}</Link></td><td className="wrap">{j.targetText}</td><td className="wrap">{progress(j)}</td>
           <td>{(j.counts.Succeeded ?? 0).toLocaleString()} of {total(j.counts).toLocaleString()}</td>
@@ -114,16 +114,17 @@ function ScriptFields({ question, script }: { question: boolean; script?: Script
 
 // ---- Results ----
 
+const heading = { Question: "Question", Action: "Action", Deployment: "Deployment", Patching: "Updates" };
 export function JobPage({ kind, role }: { kind: JobKind; role: Role }) {
   const { id } = useParams();
-  const question = kind === "Question", software = kind === "Deployment", operator = role !== "Viewer";
+  const question = kind === "Question", software = kind === "Deployment" || kind === "Patching", operator = role !== "Viewer";
   const [live, setLive] = useState(true);
   const { data: job, error, reload } = useApi<Job>(`/jobs/${id}`, live ? 2 : 30);
   const [tab, setTab] = useState<"Answers" | "Devices">(question ? "Answers" : "Devices");
   const [status, setStatus] = useState("");
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => { if (job) setLive(open(job.counts) > 0); }, [job]);
-  if (!job) return <><Back kind={kind} /><PageHead title={kind} /><ErrorNote message={error} /></>;
+  if (!job) return <><Back kind={kind} /><PageHead title={heading[kind]} /><ErrorNote message={error} /></>;
   const all = total(job.counts);
   return <>
     <Back kind={kind} />
@@ -137,6 +138,8 @@ export function JobPage({ kind, role }: { kind: JobKind; role: Role }) {
       job.stopAfterFailures && `Stops after ${devices(job.stopAfterFailures)} failed`,
       job.retries > 0 && `Up to ${job.retries} further ${job.retries === 1 ? "attempt" : "attempts"} after ${job.retryMinutes} minutes`].filter(Boolean).join(". ")}.</p>}
     {job.software?.command && <details className="panel"><summary>Command (time limit {duration(job.timeoutSeconds * 1000)})</summary><pre>{job.software.command}</pre>{job.software.fileName && <p className="muted after">File: {job.software.fileName}, {bytes(job.software.fileSize)}</p>}</details>}
+    {job.patches && job.patches.updates.length > 0 && <details className="panel"><summary>{job.patches.updates.length === 1 ? "1 approved update" : `${job.patches.updates.length} approved updates`}. Each device installs the ones it is missing</summary>
+      <ul>{job.patches.updates.map(u => <li key={u.id}>{u.title}</li>)}</ul></details>}
     {job.script && <details className="panel"><summary>Script (time limit {duration(job.timeoutSeconds * 1000)})</summary><pre>{job.script}</pre></details>}
     {question && <div className="tabs" role="tablist"><button role="tab" aria-selected={tab === "Answers"} onClick={() => setTab("Answers")}>Answers</button>
       <button role="tab" aria-selected={tab === "Devices"} onClick={() => { setTab("Devices"); setStatus(""); }}>Devices ({all.toLocaleString()})</button></div>}
@@ -185,7 +188,7 @@ function AnswerTable({ id, live, operator, answered }: { id: string; live: boole
 }
 
 function DeviceTable({ job, status, live, operator, clear }: { job: Job; status: string; live: boolean; operator: boolean; clear: () => void }) {
-  const question = job.kind === "Question", software = job.kind === "Deployment";
+  const question = job.kind === "Question", software = job.kind === "Deployment" || job.kind === "Patching";
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState("");
   const [page, setPage] = useState(1);
@@ -223,7 +226,7 @@ export function DeviceActions({ id, operator }: { id: string; operator: boolean 
   const { data, error } = useApi<(JobResultRow & { jobId: string; name: string; kind: JobKind; createdAt: string; createdBy: string })[]>(`/devices/${id}/jobs`, 10);
   const [shown, setShown] = useState<string>();
   return <><ErrorNote message={error} />
-    {data && (data.length === 0 ? <section className="panel empty"><p>No actions or deployments have been started for this device.</p></section> :
+    {data && (data.length === 0 ? <section className="panel empty"><p>No actions, deployments or updates have been started for this device.</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Action</th><th>Status</th><th>Started</th><th>Result</th></tr></thead>
         <tbody>{data.map(j => <tr key={j.jobId}><td><Link to={`${base(j.kind)}/${j.jobId}`}>{j.name}</Link></td><td><JobStatus status={j.status} /></td><td title={when(j.createdAt)}>{ago(j.createdAt)} by {j.createdBy}</td>
           <td className="wrap">{j.error ?? (j.note ? `${j.note}${j.restartNeeded ? ". Restart needed" : ""}` : j.exitCode != null && `Exit code ${j.exitCode}`)}{operator && j.finishedAt && <button className="quiet" onClick={() => setShown(j.jobId)}>Details</button>}</td></tr>)}</tbody></table></div>)}

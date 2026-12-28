@@ -16,7 +16,7 @@ export type DeviceStatus = "Pending" | "Active" | "Revoked";
 export interface Count { name: string; count: number }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target?: string; detail?: string; ip?: string }
 export interface DashboardData {
-  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; lowDisk: number;
+  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; missingSecurity: number; restartPending: number; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
@@ -44,7 +44,7 @@ export interface EnrollmentKey {
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
 export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; createdAt: string; lastLoginAt?: string }
 
-export type JobKind = "Question" | "Action" | "Deployment";
+export type JobKind = "Question" | "Action" | "Deployment" | "Patching";
 export type DetectionKind = "Program" | "File" | "Script";
 export interface Detection { kind: DetectionKind; value: string; minimumVersion?: string }
 export interface SoftwarePackage {
@@ -61,13 +61,31 @@ export interface Script { id: string; builtIn: boolean; name: string; descriptio
 export interface JobSummary { id: string; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; endedAt?: string; endReason?: string; counts: Record<string, number> }
 export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
 export interface Job extends JobSummary { kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
-  packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null }
+  packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null;
+  patches?: { restart: RestartMode; noticeMinutes: number; updates: { id: string; title: string }[] } | null }
 export interface JobResultRow {
   deviceId: string; hostname: string; status: string; finishedAt?: string; exitCode?: number; error?: string; durationMs?: number; output?: string; truncated?: boolean;
   note?: string; restartNeeded?: boolean; attempt?: number; notBefore?: string;
 }
 export interface JobDevices { total: number; page: number; pageSize: number; deviceIds: string[]; items: JobResultRow[] }
 export interface Answers { total: number; items: { answer: string; count: number; deviceIds: string[] }[] }
+
+export type RestartMode = "Never" | "WhenSignedOut" | "Always";
+export interface PatchRing {
+  id: string; name: string; enabled: boolean; target: Target; targetText: string; days: number[]; startMinute: number; durationMinutes: number; timeZone: string; restart: RestartMode; noticeMinutes: number;
+  turnOffAutomatic: boolean; autoApprove: boolean; promoteAfterDays?: number; catchUpDays?: number; maxConcurrent?: number; stopAfterFailures?: number;
+  devices: number; otherManager: number; outdated: number; missing: number; failed: number; restartPending: number; due: number; windowEnds?: string; nextWindow?: string;
+}
+export interface WindowsUpdate {
+  id: string; title: string; kb?: string; category: string; severity?: string; sizeBytes: number; releasedAt?: string; firstSeenAt: string; optional: boolean; declined: boolean;
+  missing: number; restart: number; installed: number; failed: number; approvals: { ringId: string; at: string; by: string }[];
+}
+export interface UpdateList { total: number; page: number; pageSize: number; items: WindowsUpdate[] }
+export interface UpdateDevice { deviceId: string; hostname: string; state: string; error?: string; installedAt?: string; ringId?: string }
+export interface DeviceUpdates {
+  patchScanAt?: string; patchError?: string; restartPending: boolean; patchManager?: string; updateServer?: string; manageUpdates: boolean; ring?: string;
+  updates: { id: string; title: string; category: string; optional: boolean; declined: boolean; approved: boolean; state: string; error?: string }[];
+}
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }

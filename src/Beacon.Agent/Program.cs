@@ -22,6 +22,9 @@ try
         case ["inventory"]:
             Console.WriteLine(JsonSerializer.Serialize(InventoryCollector.Collect().Inventory, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
+        case ["updates"]:
+            Console.WriteLine(JsonSerializer.Serialize(WindowsUpdater.ScanNow(), new JsonSerializerOptions { WriteIndented = true }));
+            return 0;
         case ["status"]: return Commands.Status(new AgentStore(data));
         case ["configure", var file]: return Commands.Configure(new AgentStore(data), file, image: false);
         case ["configure", var file, "--image"]: return Commands.Configure(new AgentStore(data), file, image: true);
@@ -34,7 +37,7 @@ try
             new AgentStore(data).RemoveAll();
             return 0;
         default:
-            Console.Error.WriteLine("Commands: status | inventory | configure <agent-config.json> [--image] | unseal | reset | remove");
+            Console.Error.WriteLine("Commands: status | inventory | updates | configure <agent-config.json> [--image] | unseal | reset | remove");
             return 87;
     }
 }

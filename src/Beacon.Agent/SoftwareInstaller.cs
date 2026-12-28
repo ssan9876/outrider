@@ -7,6 +7,18 @@ using Microsoft.Extensions.Logging;
 
 namespace Beacon.Agent;
 
+internal static class Progress
+{
+    /// <summary>False when the server has ended the job. A lost connection does not matter.</summary>
+    public static async Task<bool> ProgressAsync(this ServerClient client, JobOrder order, string text, CancellationToken stop)
+    {
+        try { await client.PostAsync($"/agent/jobs/{order.JobId}/progress", new ProgressReport(order.Attempt, text), stop); }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Conflict) { return false; }
+        catch (Exception e) when (e is HttpRequestException or RejectedException or OperationCanceledException) { stop.ThrowIfCancellationRequested(); }
+        return true;
+    }
+}
+
 /// <summary>Carries out one attempt of a deployment: check, download, install or remove, then check again.</summary>
 /// <param name="directory">A folder that only administrators can change, so the file cannot be swapped between the check and the start.</param>
 /// <param name="installing">Called right before the installer starts. From then on the attempt counts as used.</param>
@@ -122,9 +134,7 @@ public sealed class SoftwareInstaller(string directory, ServerClient client, ILo
     /// <summary>A lost connection does not stop the work, but a clear "no" from the server does.</summary>
     private async Task ReportAsync(JobOrder order, string text, CancellationToken stop)
     {
-        try { await client.PostAsync($"/agent/jobs/{order.JobId}/progress", new ProgressReport(order.Attempt, text), stop); }
-        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Conflict) { throw new DeploymentEndedException(); }
-        catch (Exception e) when (!stop.IsCancellationRequested && e is HttpRequestException or RejectedException or OperationCanceledException) { stop.ThrowIfCancellationRequested(); }
+        if (!await client.ProgressAsync(order, text, stop)) throw new DeploymentEndedException();
     }
 
     private async Task<bool> IsInstalledAsync(SoftwareOrder software, string work, CancellationToken stop)

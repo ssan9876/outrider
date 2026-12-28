@@ -4,6 +4,7 @@ using System.Text.Json;
 using Beacon.Contracts;
 using Beacon.Server.Api;
 using Beacon.Server.Data;
+using Beacon.Server.Patching;
 using Beacon.Server.Security;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,6 +22,11 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     private const int QuestionsAtOnce = 5;
     /// <summary>The first agent that can install software.</summary>
     public static readonly Version SoftwareAgent = new(0, 5);
+    /// <summary>The first agent that can install updates.</summary>
+    public static readonly Version PatchAgent = new(0, 6);
+
+    /// <summary>An older agent would refuse the work, so it waits until the agent is updated.</summary>
+    private static bool Supports(string agent, JobKind kind) => kind switch { JobKind.Deployment => AgentIs(agent, SoftwareAgent), JobKind.Patching => AgentIs(agent, PatchAgent), _ => true };
 
     public static bool AgentIs(string agent, Version minimum) => Version.TryParse(agent.Split('-', '+')[0], out var version) && version >= minimum;
 
@@ -42,7 +48,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     }
 
     private static string Sign(ECDsa key, Job job, Guid device) => Convert.ToBase64String(key.SignData(
-        JobOrder.SignedBytes(job.Id, device, job.Kind == JobKind.Question, job.Script, job.TimeoutSeconds, job.ExpiresAt, job.Software), HashAlgorithmName.SHA256));
+        JobOrder.SignedBytes(job.Id, device, job.Kind == JobKind.Question, job.Script, job.TimeoutSeconds, job.ExpiresAt, job.Software, job.Patches), HashAlgorithmName.SHA256));
 
     /// <summary>Adds devices that have come to match a deployment for present and future devices, such as a newly imaged PC.</summary>
     private async Task ExtendAsync(BeaconDb db, Job job, CancellationToken cancel)
@@ -105,9 +111,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
                           orderby j.CreatedAt
                           select new { Job = j, t.Signature, t.SignerPem, t.Attempt }).Take(50).ToListAsync(cancel);
         if (open.Count == 0) return [];
-        // An older agent would refuse software, so it stays waiting until the agent is updated.
-        var installs = open.All(o => o.Job.Kind != JobKind.Deployment)
-            || AgentIs(await db.Devices.Where(d => d.Id == device).Select(d => d.AgentVersion).SingleAsync(cancel), SoftwareAgent);
+        var agent = open.All(o => o.Job.Kind is JobKind.Question or JobKind.Action) ? "" : await db.Devices.Where(d => d.Id == device).Select(d => d.AgentVersion).SingleAsync(cancel);
         // One action or installation at a time on each device, so scripts and installers do not collide. Questions may run beside it.
         var busy = await InFlight(db, now).AnyAsync(t => t.DeviceId == device && db.Jobs.Any(j => j.Id == t.JobId && j.Kind != JobKind.Question), cancel);
         var orders = new List<JobOrder>();
@@ -116,7 +120,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         {
             var job = item.Job;
             var question = job.Kind == JobKind.Question;
-            if (question ? questions == QuestionsAtOnce : busy || (job.Kind == JobKind.Deployment && !installs)) continue;
+            if (question ? questions == QuestionsAtOnce : busy || !Supports(agent, job.Kind)) continue;
             await using var tx = await db.Database.BeginTransactionAsync(cancel);
             if (job.MaxConcurrent is { } max)
             {
@@ -131,7 +135,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
             await tx.CommitAsync(cancel);
             if (claimed == 0) continue;
             if (question) questions++; else busy = true;
-            orders.Add(new JobOrder(job.Id, question, job.Script, job.TimeoutSeconds, job.ExpiresAt, item.Signature, item.SignerPem ?? job.SignerPem, job.Software, item.Attempt));
+            orders.Add(new JobOrder(job.Id, question, job.Script, job.TimeoutSeconds, job.ExpiresAt, item.Signature, item.SignerPem ?? job.SignerPem, job.Software, item.Attempt, job.Patches));
         }
         return orders;
     }
@@ -146,7 +150,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         if (free <= 0) return;
         var waiting = await db.JobDevices.Where(t => t.JobId == jobId && t.Status == JobDeviceStatus.Waiting && (t.NotBefore == null || t.NotBefore <= now)).OrderBy(t => t.Hostname)
             .Join(db.Devices, t => t.DeviceId, d => d.Id, (t, d) => new { d.Id, d.AgentVersion }).ToListAsync(cancel);
-        foreach (var device in waiting.Where(d => signal.IsConnected(d.Id) && (job.Kind != JobKind.Deployment || AgentIs(d.AgentVersion, SoftwareAgent))).Take(free)) signal.Wake(device.Id);
+        foreach (var device in waiting.Where(d => signal.IsConnected(d.Id) && Supports(d.AgentVersion, job.Kind)).Take(free)) signal.Wake(device.Id);
     }
 
     // ---- Results ----
@@ -179,7 +183,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         var now = DateTimeOffset.UtcNow;
         var open = job.EndedAt is null && job.ExpiresAt > now;
         var deployment = job.Kind == JobKind.Deployment;
-        if (deployment && result.Requeue)
+        if (result.Requeue && job.Kind is (JobKind.Deployment or JobKind.Patching))
         {
             row.Status = open ? JobDeviceStatus.Waiting : job.EndedAt is null ? JobDeviceStatus.Expired : JobDeviceStatus.Cancelled;
             row.Note = open ? "Interrupted while preparing. It will continue." : null;
@@ -205,11 +209,12 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         row.Output = AgentApi.Clean(result.Output, max);
         row.Truncated = result.Truncated || result.Output?.Length > max;
         row.DurationMs = Math.Max(0, result.DurationMs);
+        if (job.Kind == JobKind.Patching && result.Patches is { } patches) await PatchService.RecordAsync(db, device, patches, now);
         await db.SaveChangesAsync();
 
         if (row.Status == JobDeviceStatus.Failed && job.StopAfterFailures is { } limit
             && await db.JobDevices.CountAsync(t => t.JobId == jobId && t.Status == JobDeviceStatus.Failed) >= limit)
-            await EndAsync(db, job, "Outrider", $"Stopped because {limit} {(limit == 1 ? "device" : "devices")} failed", deployment ? "deployment.stopped" : "action.stopped", null);
+            await EndAsync(db, job, "Outrider", $"Stopped because {limit} {(limit == 1 ? "device" : "devices")} failed", job.Kind switch { JobKind.Deployment => "deployment.stopped", JobKind.Patching => "patching.stopped", _ => "action.stopped" }, null);
         if (job.MaxConcurrent is not null) await FillAsync(db, jobId, default);
         signal.Wake(device); // Its next action may have been waiting for this one.
         return true;

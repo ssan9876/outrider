@@ -118,6 +118,9 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<double?>("LowestDiskFreePercent")
                         .HasColumnType("double precision");
 
+                    b.Property<bool>("ManageUpdates")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Manufacturer")
                         .HasColumnType("text");
 
@@ -136,6 +139,21 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("OsVersion")
                         .HasColumnType("text");
 
+                    b.Property<string>("PatchError")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PatchManager")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("PatchScanAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("RestartPending")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("RingId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("SerialNumber")
                         .HasColumnType("text");
 
@@ -146,6 +164,9 @@ namespace Beacon.Server.Data.Migrations
                     b.PrimitiveCollection<List<string>>("Tags")
                         .IsRequired()
                         .HasColumnType("text[]");
+
+                    b.Property<string>("UpdateServer")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 
@@ -160,6 +181,8 @@ namespace Beacon.Server.Data.Migrations
 
                     b.HasIndex("NextCertThumbprint")
                         .IsUnique();
+
+                    b.HasIndex("RingId");
 
                     b.ToTable("Devices");
                 });
@@ -197,6 +220,34 @@ namespace Beacon.Server.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Groups");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.DevicePatch", b =>
+                {
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UpdateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("InstalledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("DeviceId", "UpdateId");
+
+                    b.HasIndex("UpdateId");
+
+                    b.ToTable("DevicePatches");
                 });
 
             modelBuilder.Entity("Beacon.Server.Data.DeviceSoftware", b =>
@@ -443,11 +494,17 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<Guid?>("PackageId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Patches")
+                        .HasColumnType("text");
+
                     b.Property<int>("Retries")
                         .HasColumnType("integer");
 
                     b.Property<int>("RetryMinutes")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("RingId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Script")
                         .IsRequired()
@@ -557,6 +614,108 @@ namespace Beacon.Server.Data.Migrations
                     b.HasIndex("DeviceId", "Status");
 
                     b.ToTable("JobDevices");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.PatchApproval", b =>
+                {
+                    b.Property<Guid>("UpdateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("By")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UpdateId", "RingId");
+
+                    b.HasIndex("RingId");
+
+                    b.ToTable("Approvals");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.PatchRing", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoApprove")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("CatchUpDays")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<List<int>>("Days")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("LastCatchUpAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("LastWindowAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("MaxConcurrent")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("NoticeMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PromoteAfterDays")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Restart")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("StartMinute")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("StopAfterFailures")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TargetJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("TimeZone")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("TurnOffAutomatic")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("Rings");
                 });
 
             modelBuilder.Entity("Beacon.Server.Data.SavedScript", b =>
@@ -715,6 +874,60 @@ namespace Beacon.Server.Data.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Beacon.Server.Data.WindowsUpdate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Declined")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kb")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Optional")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("ReleasedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Severity")
+                        .HasColumnType("text");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Updates");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.DevicePatch", b =>
+                {
+                    b.HasOne("Beacon.Server.Data.Device", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Beacon.Server.Data.WindowsUpdate", null)
+                        .WithMany()
+                        .HasForeignKey("UpdateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Beacon.Server.Data.DeviceSoftware", b =>
                 {
                     b.HasOne("Beacon.Server.Data.Device", null)
@@ -729,6 +942,21 @@ namespace Beacon.Server.Data.Migrations
                     b.HasOne("Beacon.Server.Data.Job", null)
                         .WithMany()
                         .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.PatchApproval", b =>
+                {
+                    b.HasOne("Beacon.Server.Data.PatchRing", null)
+                        .WithMany()
+                        .HasForeignKey("RingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Beacon.Server.Data.WindowsUpdate", null)
+                        .WithMany()
+                        .HasForeignKey("UpdateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ago, api, size, useApi, when, type DeviceDetail, type DeviceList, type Role } from "./api";
+import { DevicePatches } from "./Patching";
 import { DeviceActions } from "./Jobs";
 import { devices } from "./Targets";
 import { Dialog, ErrorNote, Field, Form, PageHead, Pager, Status, Tags } from "./ui";
@@ -44,7 +45,7 @@ export function Devices({ role }: { role: Role }) {
       <input type="search" aria-label="Search devices" placeholder="Name, user, IP, serial, OS or exact tag" value={typed} onChange={e => setTyped(e.target.value)} />
       <select aria-label="Status" value={status} onChange={e => update({ status: e.target.value })}>
         <option value="">All statuses</option><option value="online">Online</option><option value="offline">Offline</option>
-        <option value="pending">Pending</option><option value="lowdisk">Under 10% disk free</option><option value="revoked">Revoked</option>
+        <option value="pending">Pending</option><option value="unpatched">Missing security updates</option><option value="restart">Waiting for a restart</option><option value="lowdisk">Under 10% disk free</option><option value="revoked">Revoked</option>
       </select>
     </div>
     <ErrorNote message={actionError ?? error} />
@@ -63,7 +64,7 @@ export function Devices({ role }: { role: Role }) {
   </>;
 }
 
-const tabs = ["Overview", "Software", "Patches", "Actions"] as const;
+const tabs = ["Overview", "Software", "Updates", "Actions"] as const;
 
 export function DeviceDetailPage({ role }: { role: Role }) {
   const { id } = useParams();
@@ -93,7 +94,7 @@ export function DeviceDetailPage({ role }: { role: Role }) {
       <span key={x.id}>{i > 0 && ", "}<Link to={`/devices/${x.id}`}>{x.hostname}</Link></span>)}. {older ? "If this PC was re-imaged, merge the records to keep its history." : "If the PC was re-imaged, open the newer record to merge them."}
       {admin && older && <> <button className="quiet" onClick={() => setDialog("merge")}>Merge records</button></>}</p>}
     <div className="tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
-      {t === "Software" && ` (${d.software.length})`}{t === "Patches" && ` (${d.inventory?.patches.length ?? 0})`}</button>)}</div>
+      {t === "Software" && ` (${d.software.length})`}</button>)}</div>
     {tab === "Overview" && <div className="columns">
       <Facts title="System" rows={[["Operating system", [d.osName, d.osVersion].filter(Boolean).join(" ")], ["Build", d.osBuild], ["Architecture", d.architecture],
         ["Domain", d.domain ?? (d.inventoryAt ? "Not joined" : undefined)], ["Signed-in user", d.loggedOnUser], ["Last started", d.bootTime && when(d.bootTime)]]} />
@@ -115,8 +116,8 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     {tab === "Software" && <><div className="filters"><input type="search" aria-label="Filter software" placeholder="Filter by name or publisher" value={filter} onChange={e => setFilter(e.target.value)} /></div>
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>Version</th><th>Publisher</th></tr></thead>
         <tbody>{software.map((s, i) => <tr key={i}><td>{s.name}</td><td>{s.version}</td><td>{s.publisher}</td></tr>)}</tbody></table></div></>}
-    {tab === "Patches" && <div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>Installed</th></tr></thead>
-      <tbody>{d.inventory?.patches.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.description}</td><td>{p.installedOn}</td></tr>)}</tbody></table></div>}
+    {tab === "Updates" && <><DevicePatches id={d.id} /><h2 className="after">Installed, as reported by Windows</h2><div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>Installed</th></tr></thead>
+      <tbody>{d.inventory?.patches.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.description}</td><td>{p.installedOn}</td></tr>)}</tbody></table></div></>}
     {tab === "Actions" && <DeviceActions id={d.id} operator={operator} />}
 
     {dialog === "tags" && <Dialog title="Edit tags" close={() => setDialog(undefined)}><Form label="Save tags" cancel={() => setDialog(undefined)} submit={async f => {

@@ -20,6 +20,8 @@ export function Dashboard({ admin }: { admin: boolean }) {
         {data.missingAgents != null && <Tile label="Missing the agent" value={data.missingAgents} to="/directory" dot={data.missingAgents ? "warning" : undefined} />}
         <Tile label="Failed actions, 7 days" value={data.failedActions} to="/actions" dot={data.failedActions ? "critical" : undefined} />
         <Tile label="Failed installs, 7 days" value={data.failedInstalls} to="/software?tab=deployments" dot={data.failedInstalls ? "critical" : undefined} />
+        <Tile label="Missing security updates" value={data.missingSecurity} to="/devices?status=unpatched" dot={data.missingSecurity ? "warning" : undefined} />
+        <Tile label="Waiting for a restart" value={data.restartPending} to="/devices?status=restart" dot={data.restartPending ? "warning" : undefined} />
         <Tile label="Under 10% disk free" value={data.lowDisk} to="/devices?status=lowdisk" dot={data.lowDisk ? "critical" : undefined} />
       </div>
       <div className="columns">

@@ -134,6 +134,8 @@ public sealed class AgentStore
     /// <summary>Forgets this device's identity.</summary>
     public void Reset()
     {
+        // Without a server nobody would approve updates any more.
+        if (_machine) AutomaticUpdates.Restore(Directory);
         if (LoadState() is { } state) RemoveCertificate(state.CertThumbprint);
         File.Delete(_statePath);
     }

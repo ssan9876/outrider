@@ -4,6 +4,7 @@ using System.Text.Json;
 using Beacon.Contracts;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
+using Beacon.Server.Patching;
 using Beacon.Server.Security;
 using Beacon.Server.Software;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +20,7 @@ public static class AgentApi
         app.MapPost("/agent/enroll", Enroll).RequireRateLimiting("enroll");
         app.MapPost("/agent/checkin", CheckIn);
         app.MapPost("/agent/inventory", ReceiveInventory);
+        app.MapPost("/agent/patches", ReceivePatches);
         app.MapPost("/agent/renew", Renew);
         app.MapPost("/agent/work", Work);
         app.MapPost("/agent/jobs/{id:guid}/started", JobStarted);
@@ -96,7 +98,7 @@ public static class AgentApi
         await db.SaveChangesAsync();
         var active = device.Status == DeviceStatus.Active;
         return Results.Ok(new CheckInResponse(active ? AgentStates.Active : AgentStates.Pending, options.CheckInSeconds,
-            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash), device.Id));
+            active && (device.InventoryHash is null || device.InventoryHash != request.InventoryHash), device.Id, active && device.ManageUpdates));
     }
 
     private static async Task<IResult> ReceiveInventory(InventoryReport report, BeaconDb db, HttpContext http)
@@ -141,6 +143,13 @@ public static class AgentApi
         }));
         await db.SaveChangesAsync();
         await tx.CommitAsync();
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ReceivePatches(PatchReport report, BeaconDb db, HttpContext http)
+    {
+        if (await Authenticate(http, db) is not { Status: DeviceStatus.Active } device) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        await PatchService.ReportAsync(db, device, report);
         return Results.NoContent();
     }
 

@@ -7,8 +7,8 @@ Inspired by Tanium's way of working. It is an independent project, not affiliate
 > **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. There is no multi-factor
 > sign-in yet, the agent is not code-signed, and there has been no independent security review.
 
-Built so far (phases 1 to 5 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
-imaging tools, Active Directory, live questions, actions, device groups and software deployment. Next is patching, then a self-service portal.
+Built so far (phases 1 to 6 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+imaging tools, Active Directory, live questions, actions, device groups, software deployment and Windows patching. Next is a self-service portal.
 
 `beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
@@ -85,6 +85,25 @@ Agents need version 0.5 or later; older ones wait until they are updated. Only a
 Installers are stored in `packages` in the server's data folder, so plan disk space and backup size for them. To protect the network, set
 `DownloadMegabitsPerSecond` (all downloads together, no limit by default) or `SimultaneousDownloads` (25) in the `Beacon` section of
 `settings.json` in the data folder and restart the server.
+
+## Patching
+Outrider decides which Windows updates are installed, on which devices and when. The devices download them from Microsoft, or from the
+company's update server (WSUS) if policy names one, so they need access to one of the two.
+
+- **Updates** lists what devices are missing. They look every six hours; **Check for updates** asks them to look now.
+- **Rings** are ordered groups of devices, each with its own weekly maintenance window, restart rule and limits. A device belongs to the
+  first ring it matches. Start with a few test devices. Nothing is installed or changed on a device that is in no ring.
+- **Approve** an update for the first ring, then for the next one when it has proved itself. A ring can also approve new security updates
+  by itself, or take over updates from the ring before after some days, if they worked there and failed nowhere.
+- Installations and restarts begin only inside the window; one that has begun may finish later. **Install now** opens a window by hand.
+  Devices that keep missing their window can be updated outside it, without a forced restart.
+- A ring normally turns off Windows' own automatic updates on its devices, because Windows would otherwise install unapproved updates too.
+  The earlier setting returns when a device leaves the ring, the agent is removed, or the server is silent for 30 days. Group Policy can
+  overwrite this setting, so do not set the same policy there.
+- Devices with a Configuration Manager client are skipped. Drivers and malware definitions are not handled.
+
+Think twice before adding servers to a ring that always restarts devices: domain controllers and hypervisors restart like any other PC.
+Agents need version 0.6 or later.
 
 ## Active Directory (optional)
 Outrider only reads from the domain, over secure LDAP (port 636). In the domain, create:

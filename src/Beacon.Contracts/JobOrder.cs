@@ -5,22 +5,23 @@ using System.Text;
 namespace Beacon.Contracts;
 
 /// <summary>
-/// One script or one piece of software for one device. The signature covers everything that matters, including the device, so an order cannot be altered,
+/// One script, one piece of software or one round of updates for one device. The signature covers everything that matters, including the device, so an order cannot be altered,
 /// sent to another device or used after it expires. The agent also remembers finished orders, so none runs twice.
 /// </summary>
 /// <param name="Question">Questions only read information. Anything else is an action.</param>
 /// <param name="SignerPem">A certificate for signing jobs, issued by the server's private CA.</param>
 /// <param name="Software">A <see cref="SoftwareOrder"/> as text. The script is then empty. Needs agent 0.5.</param>
+/// <param name="Patches">A <see cref="PatchOrder"/> as text. The script is then empty. Needs agent 0.6.</param>
 /// <param name="Attempt">Not signed, but only attempts up to the signed maximum are accepted, each once.</param>
 public sealed record JobOrder(Guid JobId, bool Question, string Script, int TimeoutSeconds, DateTimeOffset ExpiresAt, string Signature, string SignerPem,
-    string? Software = null, int Attempt = 1)
+    string? Software = null, int Attempt = 1, string? Patches = null)
 {
     /// <summary>Code signing. Device and server certificates lack it, so they cannot sign jobs.</summary>
     public const string SignerUsage = "1.3.6.1.5.5.7.3.3";
 
-    public static byte[] SignedBytes(Guid jobId, Guid deviceId, bool question, string script, int timeoutSeconds, DateTimeOffset expiresAt, string? software = null) =>
-        Encoding.UTF8.GetBytes(string.Join('\n', "beacon-job-v1", jobId, deviceId, software is not null ? "software" : question ? "question" : "action", timeoutSeconds,
-            expiresAt.ToUnixTimeSeconds(), Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(software ?? script)))));
+    public static byte[] SignedBytes(Guid jobId, Guid deviceId, bool question, string script, int timeoutSeconds, DateTimeOffset expiresAt, string? software = null, string? patches = null) =>
+        Encoding.UTF8.GetBytes(string.Join('\n', "beacon-job-v1", jobId, deviceId, patches is not null ? "patches" : software is not null ? "software" : question ? "question" : "action", timeoutSeconds,
+            expiresAt.ToUnixTimeSeconds(), Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(patches ?? software ?? script)))));
 
     /// <summary>Why a device must refuse this order, or null when it may run.</summary>
     public string? Problem(Guid deviceId, string caPem, DateTimeOffset now)
@@ -37,7 +38,7 @@ public sealed record JobOrder(Guid JobId, bool Question, string Script, int Time
             chain.ChainPolicy.ApplicationPolicy.Add(new Oid(SignerUsage));
             if (!chain.Build(signer)) return "The signing certificate is not trusted, or this PC's clock is wrong.";
             using var key = signer.GetECDsaPublicKey();
-            if (key is null || !key.VerifyData(SignedBytes(JobId, deviceId, Question, Script, TimeoutSeconds, ExpiresAt, Software), Convert.FromBase64String(Signature), HashAlgorithmName.SHA256))
+            if (key is null || !key.VerifyData(SignedBytes(JobId, deviceId, Question, Script, TimeoutSeconds, ExpiresAt, Software, Patches), Convert.FromBase64String(Signature), HashAlgorithmName.SHA256))
                 return "The signature is not valid for this device.";
         }
         catch (Exception e) when (e is CryptographicException or FormatException or ArgumentException) { return "The signature cannot be read."; }
@@ -51,9 +52,10 @@ public sealed record WorkResponse(List<JobOrder> Jobs);
 /// <param name="Succeeded">The device's own verdict for software, where other exit codes can also mean success. Null means: exit code 0.</param>
 /// <param name="Note">For example "Already installed".</param>
 /// <param name="Requeue">The PC stopped while it was still preparing. Nothing was installed, so the same attempt may be sent again.</param>
+/// <param name="Patches">What happened to each update.</param>
 /// <param name="Cancelled">The server ended the job before the installation began.</param>
 public sealed record JobResult(int? ExitCode, string Output, bool Truncated, string? Error, long DurationMs,
-    bool? Succeeded = null, string? Note = null, bool RestartNeeded = false, bool Requeue = false, bool Cancelled = false)
+    bool? Succeeded = null, string? Note = null, bool RestartNeeded = false, bool Requeue = false, bool Cancelled = false, List<PatchOutcome>? Patches = null)
 {
     public const int MaxActionOutput = 64 * 1024;
     public const int MaxQuestionOutput = 16 * 1024;

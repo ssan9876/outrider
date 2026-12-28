@@ -18,6 +18,8 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private DateTimeOffset _inventoryAt;
     private volatile bool _inventoryStale;
     private Task _jobs = Task.CompletedTask;
+    private Task _scans = Task.CompletedTask;
+    private readonly WindowsUpdater _updater = new(store, log);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -38,6 +40,10 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                 delay = TimeSpan.FromSeconds(response.IntervalSeconds);
                 // Starts once the device is approved. It then keeps itself running until the service stops.
                 if (response.State == AgentStates.Active && _jobs.IsCompleted) _jobs = StartJobs(stop);
+                if (response.State == AgentStates.Active && _scans.IsCompleted)
+                    _scans = Task.Run(() => _updater.ScanRegularlyAsync(() => Connect(store.LoadConfig()!, TimeSpan.FromSeconds(100)), stop), CancellationToken.None);
+                try { AutomaticUpdates.Apply(store.Directory, response.ManageUpdates, log); }
+                catch (Exception e) when (e is UnauthorizedAccessException or IOException) { log.LogWarning("The setting for automatic updates could not be changed: {Message}", e.Message); }
                 failures = 0;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
@@ -49,6 +55,8 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                     : TimeSpan.FromSeconds(Math.Min(MaxBackoff.TotalSeconds, 15 * Math.Pow(2, Math.Min(failures, 10) - 1)));
                 log.LogWarning("Check-in failed: {Message} Retrying in about {Delay}.", (e.InnerException ?? e).Message, delay);
                 ResetClient();
+                try { AutomaticUpdates.RestoreIfAbandoned(store.Directory, log); }
+                catch (Exception x) when (x is UnauthorizedAccessException or IOException) { }
             }
             // Jitter keeps many devices from arriving together, for example after a server restart.
             await Task.Delay(delay * (0.9 + Random.Shared.NextDouble() * 0.2), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -58,7 +66,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private async Task StartJobs(CancellationToken stop)
     {
         // The server holds a request open for 90 seconds, so this connection needs more patience.
-        try { await new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), log, () => _inventoryStale = true).RunAsync(stop); }
+        try { await new JobRunner(store, config => Connect(config, TimeSpan.FromSeconds(150)), _updater, log, () => _inventoryStale = true).RunAsync(stop); }
         catch (Exception e) when (!stop.IsCancellationRequested) { log.LogError("The job runner stopped and will start again: {Message}", e.Message); }
         catch (OperationCanceledException) { }
     }

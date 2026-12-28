@@ -56,6 +56,7 @@ public static class AdminApi
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
         SoftwareApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
+        PatchApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         JobApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         admin.MapGet("/enrollment-keys", ListKeys);
         admin.MapPost("/enrollment-keys", CreateKey);
@@ -195,6 +196,8 @@ public static class AdminApi
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Action)),
             failedInstalls = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Deployment)),
+            missingSecurity = await PatchApi.MissingSecurity(db, active).CountAsync(),
+            restartPending = await active.CountAsync(d => d.RestartPending),
             lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
             operatingSystems = await active.GroupBy(d => d.OsName ?? "Unknown")
                 .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
@@ -217,6 +220,8 @@ public static class AdminApi
             "pending" => query.Where(d => d.Status == DeviceStatus.Pending),
             "revoked" => query.Where(d => d.Status == DeviceStatus.Revoked),
             "lowdisk" => query.Where(d => d.Status == DeviceStatus.Active && d.LowestDiskFreePercent < 10),
+            "unpatched" => PatchApi.MissingSecurity(db, query.Where(d => d.Status == DeviceStatus.Active)),
+            "restart" => query.Where(d => d.Status == DeviceStatus.Active && d.RestartPending),
             _ => query,
         };
         if (Like(search) is { } like)
@@ -314,6 +319,8 @@ public static class AdminApi
         // A re-imaged PC has lost its software, so deployments that also cover later devices start over on it.
         var now = DateTimeOffset.UtcNow;
         await db.JobDevices.Where(t => t.DeviceId == older.Id && db.Jobs.Any(j => j.Id == t.JobId && j.TargetJson != null && j.EndedAt == null && j.ExpiresAt > now)).ExecuteDeleteAsync();
+        await db.DevicePatches.Where(p => p.DeviceId == older.Id).ExecuteDeleteAsync();
+        (older.PatchScanAt, older.RestartPending, older.PatchError) = (null, false, null);
         older.InventoryHash = null; // The next check-in sends the re-imaged PC's inventory.
         db.AddAudit(http.Actor(), "device.merged", older.Hostname, $"Re-imaged PC, previously {oldName}", http.ClientIp());
         await db.SaveChangesAsync();

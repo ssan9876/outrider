@@ -16,6 +16,10 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<SoftwarePackage> Packages => Set<SoftwarePackage>();
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<JobDevice> JobDevices => Set<JobDevice>();
+    public DbSet<PatchRing> Rings => Set<PatchRing>();
+    public DbSet<WindowsUpdate> Updates => Set<WindowsUpdate>();
+    public DbSet<PatchApproval> Approvals => Set<PatchApproval>();
+    public DbSet<DevicePatch> DevicePatches => Set<DevicePatch>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -36,6 +40,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasIndex(x => x.HardwareId);
             e.HasIndex(x => x.Hostname);
             e.HasIndex(x => x.LastSeenAt);
+            e.HasIndex(x => x.RingId);
             e.HasMany(x => x.Software).WithOne().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<DeviceSoftware>().HasIndex(x => x.Name);
@@ -71,6 +76,26 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasIndex(x => new { x.DeviceId, x.Status });
             // Agents and the clean-up task look only for unfinished work, which stays small while history grows.
             e.HasIndex(x => x.Status).HasFilter("\"Status\" IN ('Waiting', 'Sent', 'Running')");
+        });
+        b.Entity<PatchRing>(e =>
+        {
+            e.HasIndex(x => x.Name).IsUnique();
+            e.Property(x => x.TargetJson).HasColumnType("jsonb");
+            e.Property(x => x.Restart).HasConversion<string>();
+        });
+        b.Entity<WindowsUpdate>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<PatchApproval>(e =>
+        {
+            e.HasKey(x => new { x.UpdateId, x.RingId });
+            e.HasOne<WindowsUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<PatchRing>().WithMany().HasForeignKey(x => x.RingId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<DevicePatch>(e =>
+        {
+            e.HasKey(x => new { x.DeviceId, x.UpdateId });
+            e.Property(x => x.State).HasConversion<string>();
+            e.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<WindowsUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<AuditEntry>().HasIndex(x => x.At);
     }

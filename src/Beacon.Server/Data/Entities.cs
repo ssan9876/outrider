@@ -1,3 +1,5 @@
+using Beacon.Contracts;
+
 namespace Beacon.Server.Data;
 
 public enum UserRole { Viewer, Operator, Administrator }
@@ -78,6 +80,17 @@ public sealed class Device
     /// <summary>Full inventory except software, which has its own table.</summary>
     public string? InventoryJson { get; set; }
     public List<DeviceSoftware> Software { get; set; } = [];
+
+    /// <summary>The ring that decides about this device's updates: the first one it matches.</summary>
+    public Guid? RingId { get; set; }
+    /// <summary>Windows' own automatic updates should be off.</summary>
+    public bool ManageUpdates { get; set; }
+    public DateTimeOffset? PatchScanAt { get; set; }
+    public string? PatchError { get; set; }
+    public bool RestartPending { get; set; }
+    /// <summary>Another product that controls updates there. Such devices are left alone.</summary>
+    public string? PatchManager { get; set; }
+    public string? UpdateServer { get; set; }
 }
 
 public sealed class DeviceSoftware
@@ -152,7 +165,77 @@ public sealed class DeviceGroup
     public string UpdatedBy { get; set; } = "";
 }
 
-public enum JobKind { Question, Action, Deployment }
+public enum JobKind { Question, Action, Deployment, Patching }
+
+/// <summary>Devices that receive updates together. Rings are ordered, so updates prove themselves on a few devices before the rest get them.</summary>
+public sealed class PatchRing
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public required string Name { get; set; }
+    public int Position { get; set; }
+    public bool Enabled { get; set; }
+    public required string TargetJson { get; set; }
+    /// <summary>Days on which the window opens, 0 for Sunday.</summary>
+    public List<int> Days { get; set; } = [];
+    public int StartMinute { get; set; }
+    public int DurationMinutes { get; set; }
+    /// <summary>IANA name, for example "America/Phoenix".</summary>
+    public required string TimeZone { get; set; }
+    public RestartMode Restart { get; set; }
+    public int NoticeMinutes { get; set; }
+    public bool TurnOffAutomatic { get; set; }
+    /// <summary>Approve new security and critical updates here without asking.</summary>
+    public bool AutoApprove { get; set; }
+    /// <summary>Take over updates that were approved for the ring before this many days ago and worked there. Null: by hand.</summary>
+    public int? PromoteAfterDays { get; set; }
+    /// <summary>Install outside the window on devices that are still missing an update this many days after its approval. Null: never.</summary>
+    public int? CatchUpDays { get; set; }
+    public int? MaxConcurrent { get; set; }
+    public int? StopAfterFailures { get; set; }
+    /// <summary>Start of the last window that was handled.</summary>
+    public DateTimeOffset? LastWindowAt { get; set; }
+    public DateTimeOffset? LastCatchUpAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
+/// <summary>An update that some device has reported as missing.</summary>
+public sealed class WindowsUpdate
+{
+    /// <summary>Windows Update's own ID.</summary>
+    public Guid Id { get; set; }
+    public required string Title { get; set; }
+    public string? Kb { get; set; }
+    public required string Category { get; set; }
+    public string? Severity { get; set; }
+    public long SizeBytes { get; set; }
+    public DateTimeOffset? ReleasedAt { get; set; }
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public bool Optional { get; set; }
+    public bool Declined { get; set; }
+}
+
+public sealed class PatchApproval
+{
+    public Guid UpdateId { get; set; }
+    public Guid RingId { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string By { get; set; } = "";
+}
+
+public enum PatchState { Missing, RestartNeeded, Installed }
+
+/// <summary>Installed is only recorded for updates that Outrider installed.</summary>
+public sealed class DevicePatch
+{
+    public Guid DeviceId { get; set; }
+    public Guid UpdateId { get; set; }
+    public PatchState State { get; set; }
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public DateTimeOffset? InstalledAt { get; set; }
+    /// <summary>Why the last attempt failed.</summary>
+    public string? Error { get; set; }
+}
 
 /// <summary>Something that can be installed or removed. Deployments copy what they need, so later changes do not affect them.</summary>
 public sealed class SoftwarePackage
@@ -225,6 +308,12 @@ public sealed class Job
     public string? TargetJson { get; set; }
     /// <summary>A signature for no device. It proves that the content is unchanged before orders for further devices are signed.</summary>
     public string? Seal { get; set; }
+
+    // Updates only.
+    /// <summary>The signed text sent to devices.</summary>
+    public string? Patches { get; set; }
+    /// <summary>Null when it only looks for updates.</summary>
+    public Guid? RingId { get; set; }
 }
 
 /// <summary>
