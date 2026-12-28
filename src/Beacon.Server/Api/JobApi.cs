@@ -10,7 +10,7 @@ namespace Beacon.Server.Api;
 public sealed record GroupRequest(string Name, string? Description, List<Guid>? DeviceIds, List<GroupRule>? Rules);
 public sealed record ScriptRequest(JobKind Kind, string Name, string? Description, string Body, int TimeoutSeconds);
 /// <param name="Software">Installing software needs a newer agent than running a script.</param>
-public sealed record PreviewRequest(TargetSpec Target, bool Software = false, bool Patches = false);
+public sealed record PreviewRequest(TargetSpec Target, bool Software = false, bool Patches = false, bool Portal = false);
 /// <summary>
 /// The script is a saved one (ScriptId), a built-in one (BuiltIn), or typed (Script, administrators only). ExpectedDevices is the
 /// number the person saw and confirmed; if the target has changed since then, nothing starts.
@@ -100,7 +100,7 @@ public static class JobApi
         var found = await devices!.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.AgentVersion, online = d.LastSeenAt > cutoff }).ToListAsync();
         return Results.Ok(new
         {
-            text, count = found.Count, online = found.Count(d => d.online), outdated = found.Count(d => !JobService.AgentIs(d.AgentVersion, request.Patches ? JobService.PatchAgent : request.Software ? JobService.SoftwareAgent : MinimumAgent)),
+            text, count = found.Count, online = found.Count(d => d.online), outdated = found.Count(d => !JobService.AgentIs(d.AgentVersion, request.Portal ? JobService.PortalAgent : request.Patches ? JobService.PatchAgent : request.Software ? JobService.SoftwareAgent : MinimumAgent)),
             sample = found.Take(10).Select(d => d.Hostname),
             // Lets the console show the names behind a list of ids.
             devices = request.Target.DeviceIds is null ? null : found.Select(d => new { d.Id, d.Hostname }),

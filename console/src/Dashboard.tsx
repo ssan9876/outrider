@@ -16,8 +16,9 @@ export function Dashboard({ admin }: { admin: boolean }) {
         <Tile label="Managed devices" value={data.total} to="/devices" />
         <Tile label="Online" value={data.online} to="/devices?status=online" dot="good" />
         <Tile label="Offline" value={data.offline} to="/devices?status=offline" dot="idle" />
-        <Tile label="Waiting for approval" value={data.pending} to="/devices?status=pending" dot={data.pending ? "warning" : undefined} />
+        <Tile label="Devices to approve" value={data.pending} to="/devices?status=pending" dot={data.pending ? "warning" : undefined} />
         {data.missingAgents != null && <Tile label="Missing the agent" value={data.missingAgents} to="/directory" dot={data.missingAgents ? "warning" : undefined} />}
+        <Tile label="App requests" value={data.appRequests} to="/software?tab=requests" dot={data.appRequests ? "warning" : undefined} />
         <Tile label="Failed actions, 7 days" value={data.failedActions} to="/actions" dot={data.failedActions ? "critical" : undefined} />
         <Tile label="Failed installs, 7 days" value={data.failedInstalls} to="/software?tab=deployments" dot={data.failedInstalls ? "critical" : undefined} />
         <Tile label="Missing security updates" value={data.missingSecurity} to="/devices?status=unpatched" dot={data.missingSecurity ? "warning" : undefined} />

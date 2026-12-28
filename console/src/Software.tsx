@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { ago, api, bytes, upload, useApi, type Detection, type DetectionKind, type Role, type SoftwarePackage, type Target } from "./api";
+import { ago, api, bytes, upload, useApi, type Detection, type DetectionKind, type Role, type PortalRequests, type SoftwarePackage, type Target } from "./api";
 import { JobTable } from "./Jobs";
+import { OfferDialog, Requests } from "./SelfService";
 import { devices, PreviewNote, TargetPicker, usePreview } from "./Targets";
 import { Dialog, ErrorNote, Field, Form, PageHead } from "./ui";
 
@@ -9,27 +10,31 @@ const title = (p: SoftwarePackage) => `${p.name} ${p.version}`.trim();
 
 export function SoftwarePage({ role }: { role: Role }) {
   const [params, setParams] = useSearchParams();
-  const deployments = params.get("tab") === "deployments";
+  const tab = params.get("tab") ?? "library", deployments = tab === "deployments", requests = tab === "requests";
+  const { data: portal, reload: recount } = useApi<PortalRequests>("/portal/requests", 15);
+  const [offering, setOffering] = useState<SoftwarePackage>();
   const { data, error, reload } = useApi<SoftwarePackage[]>("/software", 30);
   const [editing, setEditing] = useState<SoftwarePackage | "new">();
   const [deleting, setDeleting] = useState<SoftwarePackage>();
   const admin = role === "Administrator", operator = role !== "Viewer";
   return <>
     <PageHead title="Software" note="Install, update and remove software on chosen devices, now or at a set time.">
-      {admin && !deployments && <button className="primary" onClick={() => setEditing("new")}>Add software</button>}</PageHead>
-    <div className="tabs" role="tablist"><button role="tab" aria-selected={!deployments} onClick={() => setParams({}, { replace: true })}>Library</button>
-      <button role="tab" aria-selected={deployments} onClick={() => setParams({ tab: "deployments" }, { replace: true })}>Deployments</button></div>
-    {deployments ? <JobTable kind="Deployment" /> : <>
+      {admin && tab === "library" && <button className="primary" onClick={() => setEditing("new")}>Add software</button>}</PageHead>
+    <div className="tabs" role="tablist"><button role="tab" aria-selected={!deployments && !requests} onClick={() => setParams({}, { replace: true })}>Library</button>
+      <button role="tab" aria-selected={deployments} onClick={() => setParams({ tab: "deployments" }, { replace: true })}>Deployments</button>
+      <button role="tab" aria-selected={requests} onClick={() => setParams({ tab: "requests" }, { replace: true })}>Requests{portal?.waiting ? ` (${portal.waiting})` : ""}</button></div>
+    {requests ? <Requests operator={operator} changed={recount} /> : deployments ? <JobTable kind="Deployment" /> : <>
       <ErrorNote message={error} />
       {data && (data.length === 0 ? <section className="panel empty"><p>The library is empty.{admin && " Add an installer to deploy it to devices."}</p></section> :
         <div className="table-wrap"><table><thead><tr><th>Name</th><th>Version</th><th>File</th><th>Open deployments</th><th>Changed</th>{operator && <th />}</tr></thead>
-          <tbody>{data.map(p => <tr key={p.id}><td><strong>{p.name}</strong>{p.description && <><br /><span className="muted">{p.description}</span></>}</td><td>{p.version}</td>
+          <tbody>{data.map(p => <tr key={p.id}><td><strong>{p.name}</strong>{p.description && <><br /><span className="muted">{p.description}</span></>}</td><td>{p.version}{p.offer.offered && <><br /><span className="tag" title="People can install it from Company Apps in the Start menu">{p.offer.approval ? "Offered, with approval" : "Offered"}</span></>}</td>
             <td className="wrap">{p.fileName ? <>{p.fileName} <span className="muted">{bytes(p.fileSize)}</span></> : <span className="muted">Command only</span>}</td>
             <td>{p.openDeployments || ""}</td><td>{ago(p.updatedAt)} by {p.updatedBy}</td>
             {operator && <td className="row-actions"><Link className="button quiet" to={`/software/${p.id}/deploy`}>Deploy</Link>
               {p.canUninstall && <Link className="button quiet" to={`/software/${p.id}/deploy?uninstall=1`}>Uninstall</Link>}
-              {admin && <><button className="quiet" onClick={() => setEditing(p)}>Edit</button><button className="quiet" onClick={() => setDeleting(p)}>Delete</button></>}</td>}</tr>)}</tbody></table></div>)}</>}
+              {admin && <><button className="quiet" onClick={() => setOffering(p)}>Offer</button><button className="quiet" onClick={() => setEditing(p)}>Edit</button><button className="quiet" onClick={() => setDeleting(p)}>Delete</button></>}</td>}</tr>)}</tbody></table></div>)}</>}
     {editing && <PackageDialog item={editing === "new" ? undefined : editing} close={() => setEditing(undefined)} done={() => { setEditing(undefined); reload(); }} />}
+    {offering && <OfferDialog item={offering} title={title(offering)} close={() => setOffering(undefined)} done={() => { setOffering(undefined); reload(); }} />}
     {deleting && <Dialog title={`Delete ${title(deleting)}?`} close={() => setDeleting(undefined)}>
       <p>It is removed from the library, not from devices.{deleting.openDeployments > 0 && ` Its ${deleting.openDeployments === 1 ? "open deployment continues" : `${deleting.openDeployments} open deployments continue`}; stop them separately if needed.`}</p>
       <Form label="Delete" cancel={() => setDeleting(undefined)} submit={async () => { await api(`/software/${deleting.id}`, "DELETE"); setDeleting(undefined); reload(); }}>{null}</Form></Dialog>}

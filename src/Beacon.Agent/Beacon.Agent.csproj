@@ -4,9 +4,13 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>beacon-agent</AssemblyName>
     <RootNamespace>Beacon.Agent</RootNamespace>
+    <ApplicationIcon>outrider.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Portal/index.html" LogicalName="portal/index.html" />
+    <EmbeddedResource Include="Portal/portal.css" LogicalName="portal/portal.css" />
+    <EmbeddedResource Include="Portal/portal.js" LogicalName="portal/portal.js" />
     <ProjectReference Include="../Beacon.Contracts/Beacon.Contracts.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <PackageReference Include="System.Management" Version="10.0.16" />

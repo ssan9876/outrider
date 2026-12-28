@@ -1,6 +1,6 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-27: phases 1 to 6 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
+Status 2026-12-27: phases 1 to 7 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
 
 - **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
   install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
@@ -15,6 +15,10 @@ Status 2026-12-27: phases 1 to 6 are built. The product is called **Outrider**; 
   when the device left the ring, the ring was deleted or the agent was uninstalled. The load test includes 1,000 devices reporting and installing
   updates. Covered only by automated tests or not at all: WSUS, promotion between rings on real devices, the restart warning with someone signed
   in, stopping during a download, and catching up outside the window.
+- **Phase 7** was tested with the x64 agent on Windows Server 2025 and a signed-in user without admin rights: the Start menu shortcut, the page in
+  Edge, the user's identity in the audit log, an app that installs right away, one that needs approval, a failed installation, the pipe refusing another
+  computer, and uninstall removing the shortcut. Covered only by automated tests: declining with an answer. Offers limited to AD groups have only
+  been tested against test directories, not a real Windows domain. Not tested: two users signed in to one PC, browsers other than Edge, and portal traffic in the load test.
 - **Not tested yet:** the agent on Windows 11, the Arm64 agent, and server versions after 0.1.0 on Windows.
 - **Left for phase 8:** MFA, roles limited to device groups, second-admin approval, deleting old results, and stopping a script that is already running.
 
@@ -87,7 +91,7 @@ The Installer Builder produces a zip with these files, plus a README:
 | File | Contents |
 |---|---|
 | `beacon-agent-x64.msi` and/or `-arm64.msi` | Standard agent, identical for everyone, so it can be signed once |
-| `agent-config.json` | Server address, server certificate pin, enrollment key. Tags belong to the key on the server. Portal shortcut comes with phase 7 |
+| `agent-config.json` | Server address, server certificate pin, enrollment key. Tags belong to the key on the server. The portal shortcut is part of the MSI |
 | `install.cmd` | Silent install with standard exit codes (0 success, 3010 reboot needed) |
 
 The contract is simple: **run one silent command as administrator**. No plugin or API is needed, so it should

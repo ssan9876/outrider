@@ -20,6 +20,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<WindowsUpdate> Updates => Set<WindowsUpdate>();
     public DbSet<PatchApproval> Approvals => Set<PatchApproval>();
     public DbSet<DevicePatch> DevicePatches => Set<DevicePatch>();
+    public DbSet<PortalRequest> PortalRequests => Set<PortalRequest>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -96,6 +97,13 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.Property(x => x.State).HasConversion<string>();
             e.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<WindowsUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<PortalRequest>(e =>
+        {
+            e.Property(x => x.State).HasConversion<string>();
+            e.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.State, x.RequestedAt });
+            e.HasIndex(x => new { x.DeviceId, x.PackageId }).IsUnique().HasFilter("\"State\" = 'Waiting'");
         });
         b.Entity<AuditEntry>().HasIndex(x => x.At);
     }

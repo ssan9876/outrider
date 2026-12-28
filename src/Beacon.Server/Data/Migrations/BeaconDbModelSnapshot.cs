@@ -97,6 +97,9 @@ namespace Beacon.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("ImagedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("InventoryAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -718,6 +721,63 @@ namespace Beacon.Server.Data.Migrations
                     b.ToTable("Rings");
                 });
 
+            modelBuilder.Entity("Beacon.Server.Data.PortalRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DecidedBy")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("JobId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("PackageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PackageName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserSid")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId", "PackageId")
+                        .IsUnique()
+                        .HasFilter("\"State\" = 'Waiting'");
+
+                    b.HasIndex("State", "RequestedAt");
+
+                    b.ToTable("PortalRequests");
+                });
+
             modelBuilder.Entity("Beacon.Server.Data.SavedScript", b =>
                 {
                     b.Property<Guid>("Id")
@@ -784,6 +844,18 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<bool>("OfferApproval")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("OfferGroupsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OfferTargetJson")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Offered")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Sha256")
                         .HasColumnType("text");
@@ -957,6 +1029,15 @@ namespace Beacon.Server.Data.Migrations
                     b.HasOne("Beacon.Server.Data.WindowsUpdate", null)
                         .WithMany()
                         .HasForeignKey("UpdateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.PortalRequest", b =>
+                {
+                    b.HasOne("Beacon.Server.Data.Device", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

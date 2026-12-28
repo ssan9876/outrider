@@ -6,7 +6,7 @@
     <OutputName>beacon-agent-$(InstallerPlatform)</OutputName>
     <!-- ICE61 objects to AllowSameVersionUpgrades, which lets a rebuilt package replace itself. -->
     <SuppressIces>ICE61</SuppressIces>
-    <DefineConstants>AgentExe=$(AgentExe);ProductVersion=$(Version)</DefineConstants>
+    <DefineConstants>AgentExe=$(AgentExe);AgentIcon=$(MSBuildProjectDirectory)\..\Beacon.Agent\outrider.ico;ProductVersion=$(Version)</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />

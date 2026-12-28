@@ -62,6 +62,7 @@ public sealed class DirectoryClient : IDisposable
 {
     private const int Port = 636;
     private const string MemberOfNested = "memberOf:1.2.840.113556.1.4.1941:";
+    private const string MemberNested = "member:1.2.840.113556.1.4.1941:";
     private readonly LdapConnection _ldap;
     private bool _untrusted;
 
@@ -225,6 +226,26 @@ public sealed class DirectoryClient : IDisposable
     {
         var group = (await SearchAsync($"(&(objectCategory=group)(objectSid={Escape(groupSid)}))", ["objectSid"], cancel)).FirstOrDefault();
         return group is not null && (await SearchAsync($"(&(objectGUID={Escape(Id(user))})({MemberOfNested}={Escape(group.Dn)}))", ["objectGUID"], cancel)).Count == 1;
+    }
+
+    /// <summary>The SIDs of every group an enabled user belongs to: directly, through other groups, and through the primary group.</summary>
+    public async Task<HashSet<string>> GroupSidsAsync(string userSid, CancellationToken cancel)
+    {
+        var sids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var user = (await SearchAsync($"(&{Person}(objectSid={Escape(userSid)}))", [.. UserAttributes, "primaryGroupID"], cancel)).FirstOrDefault();
+        if (user is null || !IsEnabled(user)) return sids;
+        async Task<List<LdapEntry>> Groups(string filter)
+        {
+            var found = await SearchAsync($"(&(objectCategory=group){filter})", ["objectSid"], cancel);
+            foreach (var group in found) sids.Add(Sid(group.Get("objectSid").ByteValue));
+            return found;
+        }
+        string Containing(string dn) => $"({MemberNested}={Escape(dn)})";
+        await Groups(Containing(user.Dn));
+        // The primary group, normally Domain Users, does not list its members.
+        if (Text(user, "primaryGroupID") is { } primary)
+            foreach (var group in await Groups($"(objectSid={Escape(userSid[..(userSid.LastIndexOf('-') + 1)] + primary)})")) await Groups(Containing(group.Dn));
+        return sids;
     }
 
     public async Task<LdapEntry?> FindComputerAsync(string name, CancellationToken cancel) =>

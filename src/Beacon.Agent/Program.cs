@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Beacon.Agent;
+using Beacon.Agent.Portal;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,6 +26,8 @@ try
         case ["updates"]:
             Console.WriteLine(JsonSerializer.Serialize(WindowsUpdater.ScanNow(), new JsonSerializerOptions { WriteIndented = true }));
             return 0;
+        case ["portal"]: return await PortalWindow.RunAsync(open: true); // The Start menu entry.
+        case ["portal", "--no-browser"]: return await PortalWindow.RunAsync(open: false);
         case ["status"]: return Commands.Status(new AgentStore(data));
         case ["configure", var file]: return Commands.Configure(new AgentStore(data), file, image: false);
         case ["configure", var file, "--image"]: return Commands.Configure(new AgentStore(data), file, image: true);
@@ -37,7 +40,7 @@ try
             new AgentStore(data).RemoveAll();
             return 0;
         default:
-            Console.Error.WriteLine("Commands: status | inventory | updates | configure <agent-config.json> [--image] | unseal | reset | remove");
+            Console.Error.WriteLine("Commands: status | inventory | updates | portal | configure <agent-config.json> [--image] | unseal | reset | remove");
             return 87;
     }
 }

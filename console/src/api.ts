@@ -16,7 +16,7 @@ export type DeviceStatus = "Pending" | "Active" | "Revoked";
 export interface Count { name: string; count: number }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target?: string; detail?: string; ip?: string }
 export interface DashboardData {
-  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; missingSecurity: number; restartPending: number; lowDisk: number;
+  total: number; online: number; offline: number; pending: number; missingAgents?: number | null; failedActions: number; failedInstalls: number; appRequests: number; missingSecurity: number; restartPending: number; lowDisk: number;
   operatingSystems: Count[]; agentVersions: Count[]; activity: AuditEntry[];
 }
 export interface DeviceRow {
@@ -50,6 +50,7 @@ export interface Detection { kind: DetectionKind; value: string; minimumVersion?
 export interface SoftwarePackage {
   id: string; name: string; version: string; description: string; fileName?: string; fileSize: number; sha256?: string; canUninstall: boolean; successCodes: number[];
   installCommand?: string; uninstallCommand?: string; detection?: Detection | null; timeoutMinutes: number; updatedAt: string; updatedBy: string; openDeployments: number;
+  offer: { offered: boolean; target?: Target | null; groups: string[]; approval: boolean };
 }
 export type RuleField = "Name" | "OperatingSystem" | "Tag" | "Domain" | "Location" | "DirectoryGroup" | "IpAddress" | "Software" | "Model";
 export type RuleOperator = "Is" | "IsNot" | "Contains" | "NotContains";
@@ -86,6 +87,12 @@ export interface DeviceUpdates {
   patchScanAt?: string; patchError?: string; restartPending: boolean; patchManager?: string; updateServer?: string; manageUpdates: boolean; ring?: string;
   updates: { id: string; title: string; category: string; optional: boolean; declined: boolean; approved: boolean; state: string; error?: string }[];
 }
+
+export interface PortalRequest {
+  id: string; deviceId: string; hostname: string; packageName: string; userName: string; reason?: string; state: "Waiting" | "Approved" | "Declined"; requestedAt: string;
+  decidedAt?: string; decidedBy?: string; note?: string; jobId?: string; result?: string;
+}
+export interface PortalRequests { total: number; waiting: number; page: number; pageSize: number; items: PortalRequest[] }
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }

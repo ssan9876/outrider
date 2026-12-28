@@ -59,6 +59,8 @@ public sealed class Device
     /// <summary>Copied from the enrollment key.</summary>
     public bool ApproveFromDirectory { get; set; }
     public DateTimeOffset EnrolledAt { get; set; }
+    /// <summary>Set when the record was merged with the one of the re-imaged PC.</summary>
+    public DateTimeOffset? ImagedAt { get; set; }
     public DateTimeOffset? LastSeenAt { get; set; }
     public DateTimeOffset? BootTime { get; set; }
     public string? LastIp { get; set; }
@@ -255,8 +257,37 @@ public sealed class SoftwarePackage
     public string? DetectionJson { get; set; }
     public List<int> SuccessCodes { get; set; } = [];
     public int TimeoutSeconds { get; set; }
+    /// <summary>Shown in the self-service portal.</summary>
+    public bool Offered { get; set; }
+    /// <summary>The devices on which it is offered.</summary>
+    public string? OfferTargetJson { get; set; }
+    /// <summary>Active Directory groups whose members see it, or null for everyone.</summary>
+    public string? OfferGroupsJson { get; set; }
+    public bool OfferApproval { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public string UpdatedBy { get; set; } = "";
+}
+
+public enum PortalRequestState { Waiting, Approved, Declined }
+
+/// <summary>Someone asked for an app in the self-service portal. Apps that need no approval are approved at once.</summary>
+public sealed class PortalRequest
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public Guid DeviceId { get; set; }
+    public Guid PackageId { get; set; }
+    /// <summary>Kept so that history stays readable after the software is deleted.</summary>
+    public required string PackageName { get; set; }
+    public required string UserSid { get; set; }
+    public required string UserName { get; set; }
+    public string? Reason { get; set; }
+    public PortalRequestState State { get; set; }
+    public DateTimeOffset RequestedAt { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    /// <summary>Null when no approval was needed.</summary>
+    public string? DecidedBy { get; set; }
+    public string? Note { get; set; }
+    public Guid? JobId { get; set; }
 }
 
 /// <summary>A PowerShell script an administrator saved: a sensor for questions, or a script for actions.</summary>

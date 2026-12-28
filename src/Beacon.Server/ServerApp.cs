@@ -42,6 +42,7 @@ public static class ServerApp
         builder.Services.AddSingleton<DirectoryService>().AddHostedService(s => s.GetRequiredService<DirectoryService>());
         builder.Services.AddSingleton<WorkSignal>().AddSingleton<JobService>().AddHostedService(s => s.GetRequiredService<JobService>());
         builder.Services.AddSingleton<PatchService>().AddHostedService(s => s.GetRequiredService<PatchService>());
+        builder.Services.AddSingleton<Portal.PortalService>();
         builder.Services.AddSingleton<SoftwareFiles>().AddHostedService(s => s.GetRequiredService<SoftwareFiles>());
         // PostgreSQL allows 100 connections by default and so does Npgsql's pool, which leaves none spare when every
         // device checks in at once. With a smaller pool the extra requests queue for a moment instead of failing.

@@ -226,7 +226,7 @@ public static class AgentApi
     /// The TLS layer has already checked that our CA issued the certificate. This maps it to a device and
     /// enforces revocation on every request.
     /// </summary>
-    private static async Task<Device?> Authenticate(HttpContext http, BeaconDb db)
+    internal static async Task<Device?> Authenticate(HttpContext http, BeaconDb db)
     {
         if (http.Connection.ClientCertificate is not { } cert) return null;
         var thumbprint = Thumbprint(cert);

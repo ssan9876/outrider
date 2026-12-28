@@ -2,6 +2,7 @@ using System.Text.Json;
 using Beacon.Contracts;
 using Beacon.Server.Data;
 using Beacon.Server.Jobs;
+using Beacon.Server.Portal;
 using Beacon.Server.Software;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
@@ -45,6 +46,7 @@ public static class SoftwareApi
             // A command can contain a license key.
             installCommand = operate ? p.InstallCommand : null, uninstallCommand = operate ? p.UninstallCommand : null,
             detection = operate && p.DetectionJson is not null ? JsonSerializer.Deserialize<Detection>(p.DetectionJson, JsonSerializerOptions.Web) : null,
+            offer = new { p.Offered, target = p.OfferTargetJson is null ? null : JsonSerializer.Deserialize<TargetSpec>(p.OfferTargetJson), groups = PortalService.Groups(p).Select(g => g.Name), approval = p.OfferApproval },
             timeoutMinutes = p.TimeoutSeconds / 60, p.UpdatedAt, p.UpdatedBy, openDeployments = open.GetValueOrDefault(p.Id),
         }));
     }
@@ -105,12 +107,14 @@ public static class SoftwareApi
     private static bool IsSafeName(string name) => name.Length is > 0 and <= 150 && name.IndexOfAny([.. "\\/:*?\"<>|%&^"]) < 0 && !name.Any(char.IsControl)
         && name.Trim(' ', '.') == name;
 
-    private static string Title(SoftwarePackage p) => $"{p.Name} {p.Version}".Trim();
+    internal static string Title(SoftwarePackage p) => $"{p.Name} {p.Version}".Trim();
 
     private static async Task<IResult> Delete(Guid id, BeaconDb db, HttpContext http)
     {
         if (await db.Packages.FindAsync(id) is not { } package) return Results.NotFound();
         db.Packages.Remove(package);
+        await db.PortalRequests.Where(r => r.PackageId == id && r.State == PortalRequestState.Waiting).ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.State, PortalRequestState.Declined).SetProperty(r => r.DecidedAt, DateTimeOffset.UtcNow).SetProperty(r => r.DecidedBy, http.Actor()).SetProperty(r => r.Note, "No longer offered"));
         db.AddAudit(http.Actor(), "software.deleted", Title(package), ip: http.ClientIp());
         await db.SaveChangesAsync();
         return Results.NoContent();
@@ -119,8 +123,6 @@ public static class SoftwareApi
     private static async Task<IResult> Deploy(DeployRequest request, BeaconDb db, JobService jobs, SoftwareFiles files, HttpContext http)
     {
         if (await db.Packages.AsNoTracking().SingleOrDefaultAsync(p => p.Id == request.PackageId) is not { } package) return AdminApi.Problem("That software is no longer in the library.", 404);
-        var command = request.Uninstall ? package.UninstallCommand : package.InstallCommand;
-        if (command is null) return AdminApi.Problem("This software has no uninstall command.");
         var now = DateTimeOffset.UtcNow;
         var starts = request.StartsAt?.ToUniversalTime() is { } at && at > now ? at : (DateTimeOffset?)null;
         if (starts > now.AddDays(90)) return AdminApi.Problem("The start can be at most 90 days away.");
@@ -128,10 +130,6 @@ public static class SoftwareApi
         if (request.MaxConcurrent is < 1 or > 10_000 || request.StopAfterFailures is < 1 or > 10_000) return AdminApi.Problem("Limits must be between 1 and 10,000.");
         if (request.Retries is < 0 or > 5 || request.RetryMinutes is < 1 or > 1440) return AdminApi.Problem("Choose up to 5 further attempts, 1 minute to 24 hours apart.");
         if (request.Ongoing && request.Target?.DeviceIds is not null) return AdminApi.Problem("Choose a group, rules or all devices to include devices that are added later.");
-        // Removing software seldom needs the installer, but "msiexec /x file.msi" does.
-        var file = package.FileName is not null && (!request.Uninstall || package.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-            || command.Contains(package.FileName, StringComparison.OrdinalIgnoreCase));
-        if (file && !files.Exists(package.Sha256)) return AdminApi.Problem("The installer is missing on the server. Upload it again.", 409);
 
         var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target);
         if (problem is not null) return AdminApi.Problem(problem);
@@ -140,18 +138,32 @@ public static class SoftwareApi
         if (devices.Count != request.ExpectedDevices)
             return AdminApi.Problem($"The selection now matches {devices.Count:N0} devices instead of {request.ExpectedDevices:N0}. Check it and confirm again.", 409);
 
-        var name = $"{(request.Uninstall ? "Uninstall" : "Install")} {Title(package)}";
-        var job = new Job
-        {
-            Kind = JobKind.Deployment, Name = name, Script = "", TimeoutSeconds = package.TimeoutSeconds, TargetText = text, CreatedAt = now, CreatedBy = http.Actor(), SignerPem = "",
-            ExpiresAt = DateTimeOffset.FromUnixTimeSeconds((starts ?? now).AddMinutes(request.ExpiresMinutes).ToUnixTimeSeconds()),
-            StartsAt = starts, MaxConcurrent = request.MaxConcurrent, StopAfterFailures = request.StopAfterFailures, Retries = request.Retries, RetryMinutes = request.RetryMinutes,
-            PackageId = package.Id, TargetJson = request.Ongoing ? JsonSerializer.Serialize(request.Target) : null,
-            Software = new SoftwareOrder(package.Name, package.Version, request.Uninstall, file ? package.FileName : null, file ? package.FileSize : 0, file ? package.Sha256 : null, command,
-                package.DetectionJson is null ? null : JsonSerializer.Deserialize<Detection>(package.DetectionJson, JsonSerializerOptions.Web), package.SuccessCodes, request.Retries + 1).ToJson(),
-        };
-        db.AddAudit(http.Actor(), "deployment.started", name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}{(request.Ongoing ? " and later matches" : "")}. {text}", http.ClientIp());
+        var (job, reason) = Build(package, request.Uninstall, files, http.Actor(), text, request.ExpiresMinutes, starts, request.Retries, request.RetryMinutes);
+        if (job is null) return AdminApi.Problem(reason!, 409);
+        (job.MaxConcurrent, job.StopAfterFailures, job.TargetJson) = (request.MaxConcurrent, request.StopAfterFailures, request.Ongoing ? JsonSerializer.Serialize(request.Target) : null);
+        db.AddAudit(http.Actor(), "deployment.started", job.Name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}{(request.Ongoing ? " and later matches" : "")}. {text}", http.ClientIp());
         await jobs.CreateAsync(db, job, devices, http.RequestAborted);
         return Results.Ok(new { job.Id });
+    }
+
+    /// <summary>The job for one deployment, or the reason why it is not possible.</summary>
+    internal static (Job? Job, string? Problem) Build(SoftwarePackage package, bool uninstall, SoftwareFiles files, string actor, string target, int expiresMinutes,
+        DateTimeOffset? starts = null, int retries = 0, int retryMinutes = 30)
+    {
+        var command = uninstall ? package.UninstallCommand : package.InstallCommand;
+        if (command is null) return (null, "This software has no uninstall command.");
+        // Removing software seldom needs the installer, but "msiexec /x file.msi" does.
+        var file = package.FileName is not null && (!uninstall || package.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            || command.Contains(package.FileName, StringComparison.OrdinalIgnoreCase));
+        if (file && !files.Exists(package.Sha256)) return (null, "The installer is missing on the server. Upload it again.");
+        var now = DateTimeOffset.UtcNow;
+        return (new Job
+        {
+            Kind = JobKind.Deployment, Name = $"{(uninstall ? "Uninstall" : "Install")} {Title(package)}", Script = "", TimeoutSeconds = package.TimeoutSeconds, TargetText = target,
+            CreatedAt = now, CreatedBy = actor, SignerPem = "", ExpiresAt = DateTimeOffset.FromUnixTimeSeconds((starts ?? now).AddMinutes(expiresMinutes).ToUnixTimeSeconds()),
+            StartsAt = starts, Retries = retries, RetryMinutes = retryMinutes, PackageId = package.Id,
+            Software = new SoftwareOrder(package.Name, package.Version, uninstall, file ? package.FileName : null, file ? package.FileSize : 0, file ? package.Sha256 : null, command,
+                package.DetectionJson is null ? null : JsonSerializer.Deserialize<Detection>(package.DetectionJson, JsonSerializerOptions.Web), package.SuccessCodes, retries + 1).ToJson(),
+        }, null);
     }
 }

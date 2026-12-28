@@ -24,6 +24,8 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     public static readonly Version SoftwareAgent = new(0, 5);
     /// <summary>The first agent that can install updates.</summary>
     public static readonly Version PatchAgent = new(0, 6);
+    /// <summary>The first agent with the self-service portal.</summary>
+    public static readonly Version PortalAgent = new(0, 7);
 
     /// <summary>An older agent would refuse the work, so it waits until the agent is updated.</summary>
     private static bool Supports(string agent, JobKind kind) => kind switch { JobKind.Deployment => AgentIs(agent, SoftwareAgent), JobKind.Patching => AgentIs(agent, PatchAgent), _ => true };

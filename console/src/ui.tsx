@@ -60,6 +60,8 @@ const actions: Record<string, string> = {
   "action.stopped": "Action stopped by its limit", "group.created": "Group created", "group.updated": "Group changed", "group.deleted": "Group deleted",
   "script.created": "Script created", "script.updated": "Script changed", "script.deleted": "Script deleted",
   "software.created": "Software added", "software.updated": "Software changed", "software.deleted": "Software deleted",
+  "software.offered": "Software offered", "software.offer-ended": "Offer ended", "portal.requested": "App requested", "portal.installed": "App installed by its user",
+  "portal.approved": "App request approved", "portal.declined": "App request declined",
   "patching.started": "Updates started", "patching.cancelled": "Updates stopped", "patching.stopped": "Updates stopped by the limit", "patching.scan": "Update check started",
   "update.approved": "Update approved", "update.approval-removed": "Approval removed", "update.declined": "Update declined", "update.restored": "Update restored",
   "ring.created": "Ring created", "ring.updated": "Ring changed", "ring.deleted": "Ring deleted",

@@ -56,6 +56,7 @@ public static class AdminApi
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
         SoftwareApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
+        PortalApi.Map(app, api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         PatchApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         JobApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);
         admin.MapGet("/enrollment-keys", ListKeys);
@@ -196,6 +197,7 @@ public static class AdminApi
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Action)),
             failedInstalls = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Deployment)),
+            appRequests = await db.PortalRequests.CountAsync(r => r.State == PortalRequestState.Waiting),
             missingSecurity = await PatchApi.MissingSecurity(db, active).CountAsync(),
             restartPending = await active.CountAsync(d => d.RestartPending),
             lowDisk = await active.CountAsync(d => d.LowestDiskFreePercent < 10),
@@ -321,6 +323,7 @@ public static class AdminApi
         await db.JobDevices.Where(t => t.DeviceId == older.Id && db.Jobs.Any(j => j.Id == t.JobId && j.TargetJson != null && j.EndedAt == null && j.ExpiresAt > now)).ExecuteDeleteAsync();
         await db.DevicePatches.Where(p => p.DeviceId == older.Id).ExecuteDeleteAsync();
         (older.PatchScanAt, older.RestartPending, older.PatchError) = (null, false, null);
+        older.ImagedAt = newer.EnrolledAt;
         older.InventoryHash = null; // The next check-in sends the re-imaged PC's inventory.
         db.AddAudit(http.Actor(), "device.merged", older.Hostname, $"Re-imaged PC, previously {oldName}", http.ClientIp());
         await db.SaveChangesAsync();

@@ -13,6 +13,10 @@
     <!-- The agent's real network code. It is portable, unlike the rest of the agent, so it is tested here on any OS. -->
     <Compile Include="../../src/Beacon.Agent/ServerClient.cs" Link="Agent/ServerClient.cs" />
     <Compile Include="../../src/Beacon.Agent/Downloader.cs" Link="Agent/Downloader.cs" />
+    <EmbeddedResource Include="../../src/Beacon.Agent/Portal/index.html" LogicalName="portal/index.html" />
+    <EmbeddedResource Include="../../src/Beacon.Agent/Portal/portal.css" LogicalName="portal/portal.css" />
+    <EmbeddedResource Include="../../src/Beacon.Agent/Portal/portal.js" LogicalName="portal/portal.js" />
+    <Compile Include="../../src/Beacon.Agent/Portal/PortalHost.cs" Link="Agent/PortalHost.cs" />
     <Compile Include="../../src/Beacon.Agent/ImageSeal.cs" Link="Agent/ImageSeal.cs" />
   </ItemGroup>
 </Project>

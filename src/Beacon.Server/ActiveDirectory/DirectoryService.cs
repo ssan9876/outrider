@@ -244,6 +244,61 @@ public sealed class DirectoryService(IServiceScopeFactory scopes, IDataProtectio
         await db.SaveChangesAsync(cancel);
     }
 
+    // ---- Self-service ----
+
+    private static readonly TimeSpan GroupsFresh = TimeSpan.FromMinutes(10);
+    private readonly ConcurrentDictionary<string, (DateTimeOffset At, HashSet<string> Sids)> _groups = new();
+    private readonly SemaphoreSlim _groupLookups = new(4, 4);
+    private long _groupsFailedAt = long.MinValue / 2;
+
+    /// <summary>
+    /// The groups of someone who uses the portal; none for local accounts. Null when the domain does not answer and nothing recent
+    /// is known. Answers are kept for ten minutes, and for up to <see cref="MaxUnconfirmed"/> while the domain is unavailable.
+    /// </summary>
+    public async Task<HashSet<string>?> GroupsOfAsync(BeaconDb db, string userSid, CancellationToken cancel)
+    {
+        if (!userSid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || await db.Directory.AsNoTracking().SingleOrDefaultAsync(cancel) is not { } settings) return [];
+        var key = $"{settings.Domain}|{userSid}";
+        HashSet<string>? Known(TimeSpan age) => _groups.TryGetValue(key, out var k) && DateTimeOffset.UtcNow - k.At < age ? k.Sids : null;
+        if (Known(GroupsFresh) is { } fresh) return fresh;
+        // After a failure nobody waits for the domain again for a while.
+        if (Environment.TickCount64 - Interlocked.Read(ref _groupsFailedAt) < 30_000) return Known(MaxUnconfirmed);
+        await _groupLookups.WaitAsync(cancel);
+        try
+        {
+            if (Known(GroupsFresh) is { } meanwhile) return meanwhile;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(TimeSpan.FromSeconds(15));
+            using var client = await OpenAsync(settings, limit.Token);
+            var sids = await client.GroupSidsAsync(userSid, limit.Token);
+            if (_groups.Count > 20_000) _groups.Clear();
+            _groups[key] = (DateTimeOffset.UtcNow, sids);
+            return sids;
+        }
+        catch (Exception e) when (!cancel.IsCancellationRequested && e is DirectoryException or LdapException or TimeoutException or OperationCanceledException)
+        {
+            Interlocked.Exchange(ref _groupsFailedAt, Environment.TickCount64);
+            log.LogWarning("Groups for the self-service portal could not be read: {Message}", e.Message);
+            return Known(MaxUnconfirmed);
+        }
+        finally { _groupLookups.Release(); }
+    }
+
+    /// <summary>Looks up groups by name for an offer. Throws when one does not exist.</summary>
+    public async Task<List<Portal.OfferGroup>> FindGroupsAsync(BeaconDb db, List<string> names, CancellationToken cancel)
+    {
+        if (names.Count == 0) return [];
+        if (await db.Directory.AsNoTracking().SingleOrDefaultAsync(cancel) is not { } settings) throw new DirectoryException("Connect Active Directory first to offer software to its groups.");
+        using var client = await OpenAsync(settings, cancel);
+        var found = new List<Portal.OfferGroup>();
+        foreach (var name in names)
+        {
+            var (group, sid) = await Group(client, name, cancel);
+            found.Add(new(sid!, group!));
+        }
+        return found;
+    }
+
     // ---- Computers ----
 
     /// <summary>Copies computers, their OUs and their groups. The outcome is stored for the console, and errors are returned.</summary>

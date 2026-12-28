@@ -1,4 +1,5 @@
 using System.Reflection;
+using Beacon.Agent.Portal;
 using Beacon.Contracts;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
     private volatile bool _inventoryStale;
     private Task _jobs = Task.CompletedTask;
     private Task _scans = Task.CompletedTask;
+    private Task _portal = Task.CompletedTask;
     private readonly WindowsUpdater _updater = new(store, log);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -42,6 +44,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
                 if (response.State == AgentStates.Active && _jobs.IsCompleted) _jobs = StartJobs(stop);
                 if (response.State == AgentStates.Active && _scans.IsCompleted)
                     _scans = Task.Run(() => _updater.ScanRegularlyAsync(() => Connect(store.LoadConfig()!, TimeSpan.FromSeconds(100)), stop), CancellationToken.None);
+                if (response.State == AgentStates.Active && _portal.IsCompleted) _portal = Task.Run(() => PortalPipe.ServeAsync(AskForPortalAsync, log, stop), CancellationToken.None);
                 try { AutomaticUpdates.Apply(store.Directory, response.ManageUpdates, log); }
                 catch (Exception e) when (e is UnauthorizedAccessException or IOException) { log.LogWarning("The setting for automatic updates could not be changed: {Message}", e.Message); }
                 failures = 0;
@@ -61,6 +64,14 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
             // Jitter keeps many devices from arriving together, for example after a server restart.
             await Task.Delay(delay * (0.9 + Random.Shared.NextDouble() * 0.2), stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+    }
+
+    private async Task<PortalView> AskForPortalAsync(PortalQuery query, CancellationToken cancel)
+    {
+        using var client = Connect(store.LoadConfig()!, TimeSpan.FromSeconds(60));
+        try { return await client.PostAsync<PortalQuery, PortalView>("/agent/portal", query, cancel); }
+        catch (RejectedException) { return PortalView.Failed("This PC is not approved on your company's server. Tell your IT team."); }
+        catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return PortalView.Failed("Your company's server does not have the self-service portal yet."); }
     }
 
     private async Task StartJobs(CancellationToken stop)

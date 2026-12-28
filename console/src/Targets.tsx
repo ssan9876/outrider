@@ -52,8 +52,8 @@ function DevicePicker({ chosen, change }: { chosen: Map<string, string>; change:
   </div>;
 }
 
-type Needs = "software" | "patches";
-const tooOld = { software: "0.5, which cannot install software. It waits there until the agent is updated.", patches: "0.6, which cannot check for or install updates. Update the agent there first." };
+type Needs = "software" | "patches" | "portal";
+const tooOld = { portal: "0.7, which has no Company Apps. Update the agent there first.", software: "0.5, which cannot install software. It waits there until the agent is updated.", patches: "0.6, which cannot check for or install updates. Update the agent there first." };
 
 /** Counts the devices a target matches right now. The result belongs to exactly this target, or is undefined. */
 export function usePreview(target: Target | undefined, needs?: Needs) {
@@ -63,7 +63,7 @@ export function usePreview(target: Target | undefined, needs?: Needs) {
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key), software: needs === "software", patches: needs === "patches" }).then(
+    const timer = setTimeout(() => api<TargetPreview>("/targets/preview", "POST", { target: JSON.parse(key), software: needs === "software", patches: needs === "patches", portal: needs === "portal" }).then(
       data => { if (current) setState({ key, data }); }, (e: Error) => { if (current) setState({ key, error: e.message }); }), 300);
     return () => { current = false; clearTimeout(timer); };
   }, [key, version, needs]);

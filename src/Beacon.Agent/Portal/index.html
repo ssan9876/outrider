@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Company apps</title>
+  <link rel="stylesheet" href="/portal.css">
+</head>
+<body>
+  <main>
+    <header><h1>Company apps</h1><p id="device"></p></header>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <p id="error" class="error" role="alert" hidden></p>
+    <label class="search" id="search" hidden><span>Find an app</span><input type="search" autocomplete="off"></label>
+    <ul id="apps" aria-label="Apps"></ul>
+    <p id="empty" class="empty" hidden></p>
+  </main>
+  <dialog id="ask" aria-labelledby="ask-title">
+    <form method="dialog">
+      <h2 id="ask-title"></h2>
+      <p>Your IT team decides about this app. It installs by itself once they approve it.</p>
+      <label><span>Why do you need it? (optional)</span><textarea rows="3" maxlength="300"></textarea></label>
+      <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="send" class="primary">Send request</button></div>
+    </form>
+  </dialog>
+  <script src="/portal.js"></script>
+</body>
+</html>

@@ -7,11 +7,19 @@
                   DowngradeErrorMessage="A newer version of the Outrider agent is already installed." />
     <Property Id="ARPNOMODIFY" Value="1" />
 
+    <!-- Windows wants the icon to be named like the program it stands for. -->
+    <Icon Id="outrider.exe" SourceFile="$(var.AgentIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="outrider.exe" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Name="Beacon">
         <Directory Id="AgentFolder" Name="Agent">
           <Component>
-            <File Id="AgentExe" Name="beacon-agent.exe" Source="$(var.AgentExe)" KeyPath="yes" />
+            <File Id="AgentExe" Name="beacon-agent.exe" Source="$(var.AgentExe)" KeyPath="yes">
+              <!-- Opens the self-service portal in the browser. The console window closes itself at once, so it starts minimized. -->
+              <Shortcut Id="CompanyApps" Directory="ProgramMenuFolder" Name="Company Apps" Description="Install apps that your IT team offers" Arguments="portal" Show="minimized" Advertise="yes" Icon="outrider.exe" />
+            </File>
             <ServiceInstall Name="BeaconAgent" DisplayName="Outrider Agent" Description="Reports this PC to the Outrider server and applies its management tasks."
                             Type="ownProcess" Start="auto" ErrorControl="normal">
               <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"

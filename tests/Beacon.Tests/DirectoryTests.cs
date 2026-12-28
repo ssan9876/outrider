@@ -352,4 +352,49 @@ public sealed class DirectoryTests(ServerFixture server) : IClassFixture<ServerF
         Assert.Equal(HttpStatusCode.NoContent, (await server.Admin.PostAsync("/api/directory/sync", null)).StatusCode);
         Assert.Equal(0, (await Get("/api/directory/computers?search=BULK")).GetProperty("total").GetInt32());
     }
+
+    // ---- Self-service ----
+
+    [Fact]
+    public async Task Apps_can_be_offered_to_the_members_of_groups()
+    {
+        async Task<string> Sid(string user)
+        {
+            using var process = Process.Start(new ProcessStartInfo("ldbsearch", ["-H", "/root/beacon-ad/private/sam.ldb", $"(sAMAccountName={user})", "objectSid"]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var text = await process.StandardOutput.ReadToEndAsync();
+            return text.Split('\n').Single(l => l.StartsWith("objectSid: ")).Split(' ')[1].Trim();
+        }
+        async Task<Guid> App(string name, params string[] groups)
+        {
+            var id = (await (await server.Admin.PostAsJsonAsync("/api/software", new { name, installCommand = "setup", timeoutMinutes = 5 })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            var offer = await server.Admin.PutAsJsonAsync($"/api/software/{id}/offer", new { offered = true, target = new { all = true }, groups });
+            Assert.True(offer.IsSuccessStatusCode, await offer.Content.ReadAsStringAsync());
+            return id;
+        }
+        var everyone = await App("For everyone");
+        var nested = await App("For admins", "BEACONTEST\\Beacon-Admins", "beacon-operators");
+        var primary = await App("For domain users", "Domain Users");
+        var missing = await server.Admin.PutAsJsonAsync($"/api/software/{everyone}/offer", new { offered = true, target = new { all = true }, groups = new[] { "Missing" } });
+        Assert.Contains("no group named Missing", await Error(missing));
+
+        var device = await ServerFixture.Enroll(await server.CreateKey(), "PORTAL-AD");
+        async Task<(HashSet<Guid> Apps, bool Incomplete)> Seen(string sid)
+        {
+            var view = await device.Client.PostAsync<Contracts.PortalQuery, Contracts.PortalView>("/agent/portal", new(sid, "x"), default);
+            return ([.. view.Apps.Select(a => a.Id)], view.Incomplete);
+        }
+        Assert.Equal([everyone, nested, primary], (await Seen(await Sid("alice"))).Apps); // Through a nested group.
+        Assert.Equal([everyone, nested, primary], (await Seen(await Sid("olga"))).Apps);
+        Assert.Equal([everyone, primary], (await Seen(await Sid("nobody"))).Apps);
+        Assert.Equal([everyone], (await Seen("S-1-5-21-9-9-9-1001")).Apps); // A local account.
+        await Samba("user", "disable", "vera");
+        Assert.Equal([everyone], (await Seen(await Sid("vera"))).Apps);
+
+        // Without the domain, people who were just checked keep their apps, and others are told that some may be missing.
+        await Db(db => db.Directory.ExecuteUpdateAsync(s => s.SetProperty(d => d.Server, "127.0.0.1")));
+        var known = await Seen(await Sid("alice"));
+        Assert.Equal([everyone, nested, primary], known.Apps);
+        Assert.False(known.Incomplete);
+        Assert.True((await Seen(await Sid("leaver"))).Incomplete);
+    }
 }

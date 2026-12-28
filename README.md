@@ -7,8 +7,8 @@ Inspired by Tanium's way of working. It is an independent project, not affiliate
 > **In development, for test labs only.** The server can run code as SYSTEM on every PC it manages. There is no multi-factor
 > sign-in yet, the agent is not code-signed, and there has been no independent security review.
 
-Built so far (phases 1 to 6 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
-imaging tools, Active Directory, live questions, actions, device groups, software deployment and Windows patching. Next is a self-service portal.
+Built so far (phases 1 to 7 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+imaging tools, Active Directory, live questions, actions, device groups, software deployment, Windows patching and a self-service portal.
 
 `beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
@@ -104,6 +104,22 @@ company's update server (WSUS) if policy names one, so they need access to one o
 
 Think twice before adding servers to a ring that always restarts devices: domain controllers and hypervisors restart like any other PC.
 Agents need version 0.6 or later.
+
+## Self-service portal
+People install apps that you offer them, without administrator rights.
+
+- **Offer an app:** choose which devices see it, optionally which Active Directory groups, and whether it installs right away or an
+  operator approves each request first. Nothing is offered until you do this.
+- **On the PC:** the agent adds **Company Apps** to the Start menu. It opens a page in the user's own browser. There is no extra password.
+- **Requests** wait on the Software page, and the dashboard shows how many there are. A request can be declined with a short answer that the user sees.
+- Each installation is a normal software job, so its result and log are in the console, and the audit log names the Windows user.
+- Group membership counts nested groups. If the domain cannot be reached, a recent answer is used for up to 8 hours; after that, apps limited to
+  groups are hidden and the page says that some may be missing.
+
+How it works: the page is served on `localhost` by a program that runs as the user, with a random port and key, and it closes after 10 idle minutes.
+It talks to the agent through a named pipe that refuses callers from the network. Windows tells the agent who is asking, and the agent
+passes that to the server over its own certificate connection. The server trusts a PC about who is signed in to it, so a PC that has been taken over
+could request the apps offered to any user, but only for itself. PCs need agent 0.7.0 or later.
 
 ## Active Directory (optional)
 Outrider only reads from the domain, over secure LDAP (port 636). In the domain, create:
