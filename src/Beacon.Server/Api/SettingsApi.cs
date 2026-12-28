@@ -12,7 +12,7 @@ public static class SettingsApi
 {
     public static void Map(RouteGroupBuilder api, RouteGroupBuilder admin)
     {
-        admin.MapGet("/settings", async (BeaconDb db) => await db.SettingsAsync());
+        admin.MapGet("/settings", async (BeaconDb db) => await db.Settings.AsNoTracking().Select(s => new { s.JobHistoryDays, s.AuditDays, s.ApprovalDevices, s.AgentUpdates, s.AgentPilotGroupId, s.AgentPilotDays }).SingleAsync());
         admin.MapPut("/settings", Save);
         admin.MapGet("/agents", async (BeaconDb db, AgentRollout agents) => await agents.StatusAsync(db));
         admin.MapPost("/agents/retry", Retry);

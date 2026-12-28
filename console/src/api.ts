@@ -65,6 +65,12 @@ export interface JobSummary { id: string; name: string; targetText: string; crea
 export interface JobList { total: number; page: number; pageSize: number; items: JobSummary[] }
 export interface Settings { jobHistoryDays?: number | null; auditDays?: number | null; approvalDevices?: number | null; agentUpdates: boolean; agentPilotGroupId?: string | null; agentPilotDays: number }
 export interface AgentStatus { version?: string; total: number; current: number; manual: number; updating: number; failed: { id: string; hostname: string; error: string; version: string }[] }
+export interface AlertItem { id: string; kind: string; title: string; openedAt: string; closedAt?: string; mailedAt?: string; count: number; subjects: { deviceId?: string; text: string }[] }
+export interface AlertRule { kind: string; on: boolean; value: number }
+export interface AlertSettings { rules: AlertRule[]; mailError?: string; mail?: { server: string; port: number; encrypt: boolean; from: string; to: string[]; username?: string; hasPassword: boolean } }
+export interface BackupStatus { backups: boolean; backupError?: string; folder: string; files: { name: string; size: number; at: string }[] }
+export interface ReportTable { columns: string[]; total: number; rows: unknown[][] }
+export interface DayFigures { day: string; devices: number; seen: number; scanned: number; unpatched: number; lowDisk: number; restartPending: number }
 export interface WaitingJob { id: string; kind: JobKind; name: string; targetText: string; createdAt: string; createdBy: string; startsAt?: string; expiresAt: string; ongoing: boolean; devices: number }
 export interface Job extends JobSummary { openMinutes: number; approvedBy?: string; stopRequestedAt?: string; kind: JobKind; script?: string | null; timeoutSeconds: number; maxConcurrent?: number; stopAfterFailures?: number;
   packageId?: string; retries: number; retryMinutes: number; software?: { uninstall: boolean; fileName?: string; fileSize: number; command?: string } | null;

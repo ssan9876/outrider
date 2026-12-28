@@ -9,6 +9,7 @@ import { DirectoryPage } from "./Directory";
 import { Approvals, JobPage, Jobs, NewJob, Scripts } from "./Jobs";
 import { Deploy, SoftwarePage } from "./Software";
 import { PatchingPage } from "./Patching";
+import { Alerts, Reports } from "./Monitoring";
 import { Groups } from "./Targets";
 import { Audit, Enrollment, SettingsPage, Users } from "./Admin";
 import { ErrorNote, Limited, PageHead } from "./ui";
@@ -61,6 +62,8 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
       <NavLink to="/actions">Actions</NavLink>
       <NavLink to="/software">Software</NavLink>
       <NavLink to="/patching">Patching</NavLink>
+      {!limited && <NavLink to="/alerts">Alerts</NavLink>}
+      <NavLink to="/reports">Reports</NavLink>
       <NavLink to="/groups">Groups</NavLink>
       {operator && <NavLink to="/scripts">Scripts</NavLink>}
       {!limited && <NavLink to="/directory">Active Directory</NavLink>}
@@ -83,6 +86,8 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
         <Route path="/patching" element={<PatchingPage role={me.role} />} />
         <Route path="/patch-runs/:id" element={<JobPage key={pathname} kind="Patching" role={me.role} />} />
         <Route path="/approvals" element={<Approvals />} />
+        {!limited && <Route path="/alerts" element={<Alerts admin={admin} />} />}
+        <Route path="/reports" element={<Reports />} />
         <Route path="/groups" element={<Groups role={me.role} />} />
         {operator && <Route path="/scripts" element={<Scripts admin={admin} />} />}
         <Route path="/directory" element={<DirectoryPage admin={admin} />} />

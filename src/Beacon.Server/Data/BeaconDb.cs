@@ -22,6 +22,8 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<DevicePatch> DevicePatches => Set<DevicePatch>();
     public DbSet<PortalRequest> PortalRequests => Set<PortalRequest>();
     public DbSet<ServerSettings> Settings => Set<ServerSettings>();
+    public DbSet<Alert> Alerts => Set<Alert>();
+    public DbSet<DailyStat> DailyStats => Set<DailyStat>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     /// <summary>
@@ -127,6 +129,12 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasIndex(x => new { x.State, x.RequestedAt });
             e.HasIndex(x => new { x.DeviceId, x.PackageId }).IsUnique().HasFilter("\"State\" = 'Waiting'");
         });
+        b.Entity<Alert>(e =>
+        {
+            e.Property(x => x.Kind).HasConversion<string>();
+            e.HasIndex(x => x.Kind).IsUnique().HasFilter("\"ClosedAt\" IS NULL");
+        });
+        b.Entity<DailyStat>().HasKey(x => x.Day);
         b.Entity<AuditEntry>().HasIndex(x => x.At);
     }
 

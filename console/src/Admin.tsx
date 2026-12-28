@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type DeviceGroup, type Me, type PackageOptions, type Role, type Settings, type AgentStatus, type UserRow } from "./api";
+import { AlertSettingsForm, BackupPanel } from "./Monitoring";
 import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
 
 export function Enrollment() {
@@ -120,7 +121,9 @@ export function SettingsPage() {
       <section className="panel"><h2>History</h2><div className="pair">
         <Field label="Keep results for (days)" hint="Questions, actions, deployments and patching history. Leave empty to keep everything."><input name="jobs" type="number" min={7} max={3650} defaultValue={data.jobHistoryDays ?? ""} /></Field>
         <Field label="Keep the audit log for (days)" hint="At least 365. Leave empty to keep everything."><input name="audit" type="number" min={365} max={3650} defaultValue={data.auditDays ?? ""} /></Field></div></section>
-    </Form>{saved > 0 && <p role="status">Settings saved.</p>}</div>}
+    </Form>{saved > 0 && <p role="status">Settings saved.</p>}
+      <AlertSettingsForm />
+      <BackupPanel /></div>}
   </>;
 }
 

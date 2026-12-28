@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { ago, useApi, type Count, type DashboardData, type FleetDevice } from "./api";
-import { actionName, ErrorNote, PageHead } from "./ui";
+import { Trends } from "./Monitoring";
+import { actionName, ErrorNote, Limited, PageHead } from "./ui";
 
 export function Dashboard({ admin }: { admin: boolean }) {
+  const limited = useContext(Limited);
   const { data, error } = useApi<DashboardData>("/dashboard", 15);
   if (!data) return <><PageHead title="Dashboard" /><ErrorNote message={error} /></>;
   const empty = data.total + data.pending === 0;
@@ -32,6 +34,7 @@ export function Dashboard({ admin }: { admin: boolean }) {
         <section className="panel"><h2>Operating systems</h2><Bars rows={data.operatingSystems} total={data.total} /></section>
         <section className="panel"><h2>Agent versions</h2><Bars rows={data.agentVersions} total={data.total} /></section>
       </div>
+      {!limited && <Trends />}
       {data.activity.length > 0 && <section className="panel"><h2>Recent device activity</h2>
         <ul className="activity">{data.activity.map(a => <li key={a.id}><span>{actionName(a)}</span><strong>{a.target}</strong>
           <span className="muted">{a.actor === "agent" ? "" : `by ${a.actor}`}</span><time className="muted" dateTime={a.at}>{ago(a.at)}</time></li>)}</ul></section>}

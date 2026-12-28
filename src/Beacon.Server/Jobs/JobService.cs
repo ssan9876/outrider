@@ -358,6 +358,8 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
             while (await db.Jobs.Where(j => old.OrderBy(o => o.CreatedAt).Take(50).Select(o => o.Id).Contains(j.Id)).ExecuteDeleteAsync(cancel) > 0) { }
             await db.PortalRequests.Where(r => r.State != PortalRequestState.Waiting && r.DecidedAt < before).ExecuteDeleteAsync(cancel);
         }
+        await db.Alerts.Where(a => a.ClosedAt < now.AddDays(-180)).ExecuteDeleteAsync(cancel);
+        await db.DailyStats.Where(s => s.Day < DateOnly.FromDateTime(now.AddYears(-3).Date)).ExecuteDeleteAsync(cancel);
         if (settings.AuditDays is { } keep) await db.Audit.Where(a => a.At < now.AddDays(-keep)).ExecuteDeleteAsync(cancel);
     }
 

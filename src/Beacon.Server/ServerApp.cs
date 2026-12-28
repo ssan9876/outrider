@@ -55,7 +55,8 @@ public static class ServerApp
         builder.Services.AddSingleton(options).AddSingleton(ca).AddSingleton<SetupToken>();
         builder.Services.AddSingleton<DirectoryService>().AddHostedService(s => s.GetRequiredService<DirectoryService>());
         builder.Services.AddSingleton<WorkSignal>().AddSingleton<JobService>().AddHostedService(s => s.GetRequiredService<JobService>());
-        builder.Services.AddSingleton<Agents.AgentRollout>();
+        builder.Services.AddSingleton<Agents.AgentRollout>().AddSingleton<Monitoring.Backups>();
+        builder.Services.AddSingleton<Monitoring.AlertService>().AddHostedService(s => s.GetRequiredService<Monitoring.AlertService>());
         builder.Services.AddSingleton<PatchService>().AddHostedService(s => s.GetRequiredService<PatchService>());
         builder.Services.AddSingleton<Portal.PortalService>();
         builder.Services.AddSingleton<SoftwareFiles>().AddHostedService(s => s.GetRequiredService<SoftwareFiles>());

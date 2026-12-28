@@ -23,6 +23,42 @@ namespace Beacon.Server.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Beacon.Server.Data.Alert", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("MailedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("OpenedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.PrimitiveCollection<List<string>>("Subjects")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<List<string>>("Unsent")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind")
+                        .IsUnique()
+                        .HasFilter("\"ClosedAt\" IS NULL");
+
+                    b.ToTable("Alerts");
+                });
+
             modelBuilder.Entity("Beacon.Server.Data.AuditEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -56,6 +92,34 @@ namespace Beacon.Server.Data.Migrations
                     b.HasIndex("At");
 
                     b.ToTable("Audit");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.DailyStat", b =>
+                {
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Devices")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LowDisk")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RestartPending")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Scanned")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Seen")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Unpatched")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Day");
+
+                    b.ToTable("DailyStats");
                 });
 
             modelBuilder.Entity("Beacon.Server.Data.Device", b =>
@@ -868,14 +932,29 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<bool>("AgentUpdates")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("AlertRulesJson")
+                        .HasColumnType("text");
+
                     b.Property<int?>("ApprovalDevices")
                         .HasColumnType("integer");
 
                     b.Property<int?>("AuditDays")
                         .HasColumnType("integer");
 
+                    b.Property<string>("BackupError")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Backups")
+                        .HasColumnType("boolean");
+
                     b.Property<int?>("JobHistoryDays")
                         .HasColumnType("integer");
+
+                    b.Property<string>("MailError")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MailJson")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 
@@ -890,6 +969,7 @@ namespace Beacon.Server.Data.Migrations
                             Id = 1,
                             AgentPilotDays = 2,
                             AgentUpdates = false,
+                            Backups = true,
                             JobHistoryDays = 180
                         });
                 });

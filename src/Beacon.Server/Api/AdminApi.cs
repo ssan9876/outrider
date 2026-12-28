@@ -65,6 +65,7 @@ public static class AdminApi
         var admin = app.MapGroup("/api").RequireAuthorization(AdminPolicy);
         MfaApi.Map(open, session, admin);
         SettingsApi.Map(api, admin);
+        MonitoringApi.Map(api, admin);
         PackageApi.Map(admin);
         DirectoryApi.Map(api, admin);
         SoftwareApi.Map(api, api.MapGroup("").RequireAuthorization(OperatorPolicy), admin);

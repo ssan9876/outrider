@@ -24,6 +24,12 @@ public sealed class ServerOptions
     /// <summary>Further devices wait their turn.</summary>
     public int SimultaneousDownloads { get; set; } = 25;
 
+    /// <summary>Where nightly backups go. Defaults to a folder inside the data directory. Another disk is safer.</summary>
+    public string BackupFolder { get; set; } = "";
+    public int BackupsToKeep { get; set; } = 14;
+    /// <summary>The folder with pg_dump and pg_restore, when they are not in the usual place.</summary>
+    public string PostgresTools { get; set; } = "";
+
     /// <summary>The agent installers that this server hands out.</summary>
     public string AgentsFolder { get; set; } = Path.Combine(AppContext.BaseDirectory, "agents");
 
@@ -45,6 +51,7 @@ public sealed class ServerOptions
             throw new InvalidOperationException("Set Beacon:Database (or the Beacon__Database environment variable) to a PostgreSQL connection string.");
         if (CheckInSeconds is < 5 or > 3600)
             throw new InvalidOperationException("Beacon:CheckInSeconds must be between 5 and 3600.");
+        if (BackupsToKeep < 1) throw new InvalidOperationException("Beacon:BackupsToKeep must be at least 1.");
         if (DownloadMegabitsPerSecond < 0 || SimultaneousDownloads < 1)
             throw new InvalidOperationException("Beacon:DownloadMegabitsPerSecond cannot be negative and Beacon:SimultaneousDownloads must be at least 1.");
     }

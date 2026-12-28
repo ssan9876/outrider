@@ -424,6 +424,41 @@ public sealed class ServerSettings
     /// <summary>When the first device of that group ran this version.</summary>
     public string? AgentPilotVersion { get; set; }
     public DateTimeOffset? AgentPilotAt { get; set; }
+
+    public bool Backups { get; set; } = true;
+    public string? BackupError { get; set; }
+    public string? AlertRulesJson { get; set; }
+    /// <summary>The password inside is encrypted.</summary>
+    public string? MailJson { get; set; }
+    public string? MailError { get; set; }
+}
+
+/// <summary>One kind of problem, from when it appeared until it was gone.</summary>
+public sealed class Alert
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public Monitoring.AlertKind Kind { get; set; }
+    public DateTimeOffset OpenedAt { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
+    /// <summary>What it is about now, each as "key|text".</summary>
+    public List<string> Subjects { get; set; } = [];
+    /// <summary>Those that no mail has mentioned yet.</summary>
+    public List<string> Unsent { get; set; } = [];
+    public DateTimeOffset? MailedAt { get; set; }
+}
+
+/// <summary>Figures of one day, for charts.</summary>
+public sealed class DailyStat
+{
+    public DateOnly Day { get; set; }
+    public int Devices { get; set; }
+    /// <summary>In contact within a day.</summary>
+    public int Seen { get; set; }
+    /// <summary>Have reported their updates at least once.</summary>
+    public int Scanned { get; set; }
+    public int Unpatched { get; set; }
+    public int LowDisk { get; set; }
+    public int RestartPending { get; set; }
 }
 
 public sealed class AuditEntry

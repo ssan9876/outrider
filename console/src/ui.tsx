@@ -70,6 +70,7 @@ const actions: Record<string, string> = {
   "update.approved": "Update approved", "update.approval-removed": "Approval removed", "update.declined": "Update declined", "update.restored": "Update restored",
   "ring.created": "Ring created", "ring.updated": "Ring changed", "ring.deleted": "Ring deleted",
   "device.agent-updated": "Agent updated", "device.agent-update-failed": "Agent update failed", "agents.retry": "Agent updates tried again",
+  "alerts.settings": "Alert settings changed", "report.downloaded": "Report downloaded", "backup.started": "Backup started",
   "action.ended": "Running scripts ended", "approval.requested": "Approval requested", "approval.given": "Job approved", "settings.updated": "Settings changed",
   "deployment.started": "Deployment started", "deployment.cancelled": "Deployment stopped", "deployment.stopped": "Deployment stopped by its limit",
 };
