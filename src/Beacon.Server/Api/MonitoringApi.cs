@@ -148,15 +148,18 @@ public static class MonitoringApi
 
     private static async Task<Table> PatchTable(BeaconDb db, IQueryable<Device> devices)
     {
-        var missing = db.DevicePatches.Where(p => p.State == PatchState.Missing && db.Updates.Any(u => u.Id == p.UpdateId && !u.Declined && !u.Optional));
-        var security = db.Updates.Where(u => u.Category == Beacon.Contracts.UpdateCategories.Security || u.Category == Beacon.Contracts.UpdateCategories.Critical);
-        var rows = await devices.OrderBy(d => d.Hostname).Select(d => new
+        // Counted in one pass over all updates. Asking for each device separately took seconds with 1,000 devices.
+        var updates = db.Updates.Where(u => !u.Declined && !u.Optional);
+        var missing = await (from p in db.DevicePatches where p.State == PatchState.Missing join u in updates on p.UpdateId equals u.Id join d in db.Devices on p.DeviceId equals d.Id
+                             select new { p.DeviceId, Security = u.Category == Beacon.Contracts.UpdateCategories.Security || u.Category == Beacon.Contracts.UpdateCategories.Critical, Approved = db.Approvals.Any(a => a.UpdateId == p.UpdateId && a.RingId == d.RingId) })
+            .GroupBy(x => x.DeviceId).Select(g => new { g.Key, All = g.Count(), Security = g.Count(x => x.Security), Approved = g.Count(x => x.Approved) }).ToDictionaryAsync(g => g.Key);
+        var failed = await db.DevicePatches.Where(p => p.Error != null).GroupBy(p => p.DeviceId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
+        var rings = await db.Rings.ToDictionaryAsync(r => r.Id, r => r.Name);
+        var rows = (await devices.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.RingId, d.PatchScanAt, d.RestartPending, d.PatchManager }).ToListAsync()).Select(d =>
         {
-            d.Hostname, ring = db.Rings.Where(r => r.Id == d.RingId).Select(r => r.Name).FirstOrDefault(), d.PatchScanAt, d.RestartPending, d.PatchManager, d.PatchError,
-            missing = missing.Count(p => p.DeviceId == d.Id), security = missing.Count(p => p.DeviceId == d.Id && security.Any(u => u.Id == p.UpdateId)),
-            approved = missing.Count(p => p.DeviceId == d.Id && db.Approvals.Any(a => a.UpdateId == p.UpdateId && a.RingId == d.RingId)),
-            failed = db.DevicePatches.Count(p => p.DeviceId == d.Id && p.Error != null),
-        }).ToListAsync();
+            var m = missing.GetValueOrDefault(d.Id);
+            return new { d.Hostname, d.PatchScanAt, d.RestartPending, d.PatchManager, ring = d.RingId is { } id ? rings.GetValueOrDefault(id) : null, missing = m?.All ?? 0, security = m?.Security ?? 0, approved = m?.Approved ?? 0, failed = failed.GetValueOrDefault(d.Id) };
+        });
         return new(["Device", "State", "Ring", "Missing security updates", "Missing updates", "Approved and still missing", "Failed", "Restart needed", "Last check (UTC)", "Managed by"],
             [.. rows.Select(d => new object?[] { d.Hostname, d.PatchScanAt is null ? "Not checked yet" : d.security > 0 ? "Missing security updates" : d.RestartPending ? "Restart needed" : d.missing > 0 ? "Missing other updates" : "Up to date",
                 d.ring, d.security, d.missing, d.approved, d.failed, d.RestartPending, d.PatchScanAt, d.PatchManager })]);

@@ -178,6 +178,9 @@ public sealed class MonitoringTests(ServerFixture server) : JobTestBase(server),
         var device = await Device("=cmd|' /C calc'!A0");
         await device.Client.PostAsync("/agent/inventory", new InventoryReport { Hash = "h", Inventory = new Inventory { OsName = "Windows 11, \"Pro\"", Disks = [new("C:", null, "NTFS", 1000, 125)], Software = [new("Tool", "1.0", "Lab", "20260101"), new("Tool", "1.0", "Lab", null)] } }, default);
         foreach (var name in new[] { "devices", "software", "installations", "patching", "updates" }) Assert.True((await Get($"/api/reports/{name}")).GetProperty("columns").GetArrayLength() > 3, name);
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        await device.Client.PostAsync("/agent/patches", new PatchReport([new(ids[0], "S", null, "Security", null, 1, null, false, false), new(ids[1], "R", null, "Rollup", null, 1, null, false, false), new(ids[2], "O", null, "Security", null, 1, null, true, false)], false, null, null, null), default);
+        Assert.Contains("'=cmd|' /C calc'!A0,Missing security updates,,1,2,0,0,No,", await Server.Admin.GetStringAsync("/api/reports/patching?format=csv")); // Optional ones do not count.
         Assert.Equal(HttpStatusCode.NotFound, (await Server.Admin.GetAsync("/api/reports/nothing")).StatusCode);
         var response = await Server.Admin.GetAsync("/api/reports/devices?format=csv");
         Assert.Contains("outrider-devices-", response.Content.Headers.ContentDisposition!.FileName);
