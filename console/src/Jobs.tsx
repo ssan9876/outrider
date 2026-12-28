@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { ago, api, bytes, useApi, when, type Answers, type Job, type JobDevices, type JobKind, type JobList, type JobResultRow, type JobSummary, type Role, type Script, type Target, type WaitingJob } from "./api";
 import { devices, NewGroup, PreviewNote, TargetPicker, usePreview } from "./Targets";
-import { Dialog, ErrorNote, Field, Form, PageHead, Pager } from "./ui";
+import { Dialog, ErrorNote, Field, Form, Limited, PageHead, Pager } from "./ui";
 
 const statuses: Record<string, [dot: string, label: string, question?: string]> = {
   Succeeded: ["good", "Succeeded", "Answered"], Failed: ["critical", "Failed"], NoResult: ["warning", "No result"], Running: ["active", "Running"],
@@ -174,11 +174,12 @@ export function JobPage({ kind, role }: { kind: JobKind; role: Role }) {
 /** Turns a set of devices into the target of something new. */
 function UseDevices({ ids, job }: { ids: string[]; job?: Job }) {
   const navigate = useNavigate();
+  const limited = useContext(Limited);
   const [grouping, setGrouping] = useState(false);
   const [saved, setSaved] = useState(false);
   return <>{job?.packageId && <button disabled={!ids.length} onClick={() => navigate(`/software/${job.packageId}/deploy${job.software?.uninstall ? "?uninstall=1" : ""}`, { state: { deviceIds: ids } })}>Deploy again</button>}
     <button className={job?.packageId ? undefined : "primary"} disabled={!ids.length} onClick={() => navigate("/actions/new", { state: { deviceIds: ids } })}>{ids.length ? `New action on ${devices(ids.length)}` : "New action"}</button>
-    <button disabled={!ids.length} onClick={() => setGrouping(true)}>Save as group</button>{saved && <span role="status">Group saved.</span>}
+    {!limited && <button disabled={!ids.length} onClick={() => setGrouping(true)}>Save as group</button>}{saved && <span role="status">Group saved.</span>}
     {grouping && <NewGroup deviceIds={ids} close={ok => { setGrouping(false); setSaved(ok); }} />}</>;
 }
 

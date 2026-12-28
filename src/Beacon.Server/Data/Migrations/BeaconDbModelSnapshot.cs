@@ -991,6 +991,9 @@ namespace Beacon.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.PrimitiveCollection<List<Guid>>("ScopeGroupIds")
+                        .HasColumnType("uuid[]");
+
                     b.Property<Guid>("SecurityStamp")
                         .HasColumnType("uuid");
 

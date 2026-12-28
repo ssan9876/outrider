@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, type AuditEntry } from "./api";
+
+/** True for people who are limited to some device groups. The server enforces it; this only hides what would be refused. */
+export const Limited = createContext(false);
 
 export function PageHead({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) {
   useEffect(() => { document.title = `${title} - Outrider`; }, [title]);

@@ -31,9 +31,9 @@ public static class JobApi
     public static void Map(RouteGroupBuilder api, RouteGroupBuilder operators, RouteGroupBuilder admin)
     {
         api.MapGet("/groups", ListGroups);
-        operators.MapPost("/groups", (GroupRequest r, BeaconDb db, HttpContext http) => SaveGroup(null, r, db, http));
-        operators.MapPut("/groups/{id:guid}", (Guid id, GroupRequest r, BeaconDb db, HttpContext http) => SaveGroup(id, r, db, http));
-        operators.MapDelete("/groups/{id:guid}", DeleteGroup);
+        operators.MapPost("/groups", (GroupRequest r, BeaconDb db, HttpContext http) => SaveGroup(null, r, db, http)).ForAllDevices();
+        operators.MapPut("/groups/{id:guid}", (Guid id, GroupRequest r, BeaconDb db, HttpContext http) => SaveGroup(id, r, db, http)).ForAllDevices();
+        operators.MapDelete("/groups/{id:guid}", DeleteGroup).ForAllDevices();
         operators.MapPost("/targets/preview", Preview);
         operators.MapGet("/scripts", ListScripts);
         admin.MapPost("/scripts", (ScriptRequest r, BeaconDb db, HttpContext http) => SaveScript(null, r, db, http));
@@ -58,7 +58,7 @@ public static class JobApi
         var active = db.Devices.AsNoTracking().Where(d => d.Status == DeviceStatus.Active);
         var result = new List<object>();
         foreach (var g in await db.Groups.AsNoTracking().OrderBy(g => g.Name.ToLower()).ToListAsync())
-            result.Add(new { g.Id, g.Name, g.Description, g.DeviceIds, rules = Targeting.Rules(g), g.UpdatedAt, g.UpdatedBy, count = await Targeting.InGroup(db, active, g).CountAsync() });
+            result.Add(new { g.Id, g.Name, g.Description, deviceIds = db.Limited ? g.DeviceIds.Intersect(db.Scope) : g.DeviceIds, rules = Targeting.Rules(g), g.UpdatedAt, g.UpdatedBy, count = await Targeting.InGroup(db, active, g).CountAsync() });
         return Results.Ok(result);
     }
 
@@ -86,6 +86,8 @@ public static class JobApi
     private static async Task<IResult> DeleteGroup(Guid id, BeaconDb db, HttpContext http)
     {
         if (await db.Groups.FindAsync(id) is not { } group) return Results.NotFound();
+        if (await db.Users.Where(u => u.ScopeGroupIds != null && u.ScopeGroupIds.Contains(id)).Select(u => u.Username).FirstOrDefaultAsync() is { } user)
+            return AdminApi.Problem($"{user} is limited to this group. Change that first.", 409);
         db.Groups.Remove(group);
         db.AddAudit(http.Actor(), "group.deleted", group.Name, ip: http.ClientIp());
         await db.SaveChangesAsync();
@@ -204,6 +206,9 @@ public static class JobApi
     private static async Task<IResult> Cancel(Guid id, BeaconDb db, JobService jobs, HttpContext http, bool running = false)
     {
         if (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id) is not { } job) return Results.NotFound();
+        // Someone who may only see part of a job must not stop the rest.
+        if (db.Limited && (job.TargetJson is not null || await db.JobDevices.IgnoreQueryFilters().AnyAsync(t => t.JobId == id && !db.Scope.Contains(t.DeviceId))))
+            return AdminApi.Problem("This also covers devices that your account may not manage.", 403);
         var ended = await jobs.EndAsync(db, job, http.Actor(), $"Cancelled by {http.Actor()}", job.Kind switch { JobKind.Question => "question.cancelled", JobKind.Action => "action.cancelled", JobKind.Patching => "patching.cancelled", _ => "deployment.cancelled" }, http.ClientIp());
         // Also possible later, when someone first let the running scripts continue.
         if (running) ended |= await jobs.StopRunningAsync(db, job, http.Actor(), http.ClientIp()) > 0;

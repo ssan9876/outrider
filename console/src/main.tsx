@@ -11,7 +11,7 @@ import { Deploy, SoftwarePage } from "./Software";
 import { PatchingPage } from "./Patching";
 import { Groups } from "./Targets";
 import { Audit, Enrollment, SettingsPage, Users } from "./Admin";
-import { ErrorNote, PageHead } from "./ui";
+import { ErrorNote, Limited, PageHead } from "./ui";
 import "@fontsource/barlow-semi-condensed/latin-500.css";
 import "@fontsource/barlow-semi-condensed/latin-600.css";
 import "./styles.css";
@@ -51,7 +51,8 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
   const admin = me.role === "Administrator", operator = me.role !== "Viewer";
   const { pathname } = useLocation();
   useEffect(() => { void window.scrollTo(0, 0); }, [pathname]);
-  return <div className="shell">
+  const limited = !!me.limitedTo;
+  return <Limited value={limited}><div className="shell">
     <nav className="side" aria-label="Main">
       <div className="brand"><img src="/icon.svg" alt="" width="26" height="26" />Outrider</div>
       <NavLink to="/" end>Dashboard</NavLink>
@@ -62,9 +63,9 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
       <NavLink to="/patching">Patching</NavLink>
       <NavLink to="/groups">Groups</NavLink>
       {operator && <NavLink to="/scripts">Scripts</NavLink>}
-      <NavLink to="/directory">Active Directory</NavLink>
+      {!limited && <NavLink to="/directory">Active Directory</NavLink>}
       {admin && <><NavLink to="/enrollment">Enrollment</NavLink><NavLink to="/users">Users</NavLink><NavLink to="/audit">Audit log</NavLink><NavLink to="/settings">Settings</NavLink></>}
-      <div className="account"><NavLink to="/account"><strong>{me.username}</strong><small>{me.role}</small></NavLink>
+      <div className="account"><NavLink to="/account"><strong>{me.username}</strong><small>{me.role}{me.limitedTo && `, only ${me.limitedTo.join(", ")}`}</small></NavLink>
         <button className="quiet" onClick={signOut}>Sign out</button></div>
     </nav>
     <main>
@@ -91,7 +92,7 @@ function Shell({ me, refresh, signOut }: { me: Me; refresh: () => void; signOut:
         <Route path="*" element={<PageHead title="Page not found" note="Choose a page from the menu." />} />
       </Routes>
     </main>
-  </div>;
+  </div></Limited>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>);

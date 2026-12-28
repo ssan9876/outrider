@@ -32,9 +32,9 @@ export function Dashboard({ admin }: { admin: boolean }) {
         <section className="panel"><h2>Operating systems</h2><Bars rows={data.operatingSystems} total={data.total} /></section>
         <section className="panel"><h2>Agent versions</h2><Bars rows={data.agentVersions} total={data.total} /></section>
       </div>
-      <section className="panel"><h2>Recent device activity</h2>
+      {data.activity.length > 0 && <section className="panel"><h2>Recent device activity</h2>
         <ul className="activity">{data.activity.map(a => <li key={a.id}><span>{actionName(a)}</span><strong>{a.target}</strong>
-          <span className="muted">{a.actor === "agent" ? "" : `by ${a.actor}`}</span><time className="muted" dateTime={a.at}>{ago(a.at)}</time></li>)}</ul></section>
+          <span className="muted">{a.actor === "agent" ? "" : `by ${a.actor}`}</span><time className="muted" dateTime={a.at}>{ago(a.at)}</time></li>)}</ul></section>}
     </>}
   </>;
 }

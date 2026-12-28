@@ -24,8 +24,22 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<ServerSettings> Settings => Set<ServerSettings>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
+    /// <summary>
+    /// Set for people who are limited to some groups. Every query of this context then leaves out other devices and what belongs to them,
+    /// so an endpoint cannot forget it. Background work and agents use contexts without a limit.
+    /// </summary>
+    public bool Limited { get; private set; }
+    public Guid[] Scope { get; private set; } = [];
+    public void LimitTo(Guid[] devices) => (Limited, Scope) = (true, devices);
+
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<Device>().HasQueryFilter(x => !Limited || Scope.Contains(x.Id));
+        b.Entity<DeviceSoftware>().HasQueryFilter(x => !Limited || Scope.Contains(x.DeviceId));
+        b.Entity<DevicePatch>().HasQueryFilter(x => !Limited || Scope.Contains(x.DeviceId));
+        b.Entity<PortalRequest>().HasQueryFilter(x => !Limited || Scope.Contains(x.DeviceId));
+        b.Entity<JobDevice>().HasQueryFilter(x => !Limited || Scope.Contains(x.DeviceId));
+        b.Entity<Job>().HasQueryFilter(x => !Limited || Set<JobDevice>().Any(t => t.JobId == x.Id && Scope.Contains(t.DeviceId)));
         b.Entity<User>(e =>
         {
             e.HasIndex(x => x.NormalizedUsername).IsUnique();

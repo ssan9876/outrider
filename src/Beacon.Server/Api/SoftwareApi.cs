@@ -129,6 +129,7 @@ public static class SoftwareApi
         if (request.ExpiresMinutes is < 5 or > 270 * 24 * 60) return AdminApi.Problem("A deployment can stay open between 5 minutes and 270 days.");
         if (request.MaxConcurrent is < 1 or > 10_000 || request.StopAfterFailures is < 1 or > 10_000) return AdminApi.Problem("Limits must be between 1 and 10,000.");
         if (request.Retries is < 0 or > 5 || request.RetryMinutes is < 1 or > 1440) return AdminApi.Problem("Choose up to 5 further attempts, 1 minute to 24 hours apart.");
+        if (request.Ongoing && db.Limited) return AdminApi.Problem("Your account is limited to some groups, so it cannot include devices that match later.", 403);
         if (request.Ongoing && request.Target?.DeviceIds is not null) return AdminApi.Problem("Choose a group, rules or all devices to include devices that are added later.");
 
         var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target);

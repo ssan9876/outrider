@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type Me, type PackageOptions, type Role, type Settings, type UserRow } from "./api";
+import { ago, api, download, save, useApi, when, type AuditEntry, type DirectoryStatus, type EnrollmentKey, type DeviceGroup, type Me, type PackageOptions, type Role, type Settings, type UserRow } from "./api";
 import { actionName, Dialog, ErrorNote, Field, Form, PageHead, Tags } from "./ui";
 
 export function Enrollment() {
@@ -54,32 +54,48 @@ export function Enrollment() {
   </>;
 }
 
-const RoleSelect = ({ value }: { value?: Role }) => <Field label="Role"><select name="role" defaultValue={value ?? "Viewer"}>
+const RoleSelect = ({ value, change }: { value: Role; change: (role: Role) => void }) => <Field label="Role"><select name="role" value={value} onChange={e => change(e.target.value as Role)}>
   <option value="Viewer">Viewer: can look but not change</option><option value="Operator">Operator: can manage devices and run saved scripts</option>
   <option value="Administrator">Administrator: full access</option></select></Field>;
+
+/** Which devices a viewer or operator may see. */
+function Scope({ role, value }: { role: Role; value?: string[] | null }) {
+  const { data } = useApi<DeviceGroup[]>("/groups");
+  const [some, setSome] = useState(!!value);
+  if (role === "Administrator") return <p className="muted">Administrators always manage every device.</p>;
+  return <fieldset><legend>Devices</legend>
+    <label className="check"><input type="radio" name="scope" value="all" checked={!some} onChange={() => setSome(false)} />All devices</label>
+    <label className="check"><input type="radio" name="scope" value="some" checked={some} disabled={!data?.length} onChange={() => setSome(true)} />Only devices in these groups{data?.length === 0 && ". Create a group first"}</label>
+    {some && <div className="picker-list">{data?.map(g => <label className="check" key={g.id}><input type="checkbox" name="scopeGroup" value={g.id} defaultChecked={value?.includes(g.id)} />{g.name}</label>)}</div>}</fieldset>;
+}
+const scopeOf = (f: FormData) => f.get("scope") === "some" ? f.getAll("scopeGroup") : null;
 
 export function Users({ me }: { me: Me }) {
   const { data, error, reload } = useApi<UserRow[]>("/users");
   const [editing, setEditing] = useState<UserRow | "new">();
   const [resetting, setResetting] = useState<UserRow>();
+  const [role, setRole] = useState<Role>("Viewer");
+  const { data: groups } = useApi<DeviceGroup[]>("/groups");
+  const edit = (who: UserRow | "new") => { setRole(who === "new" ? "Viewer" : who.role); setEditing(who); };
   const close = () => setEditing(undefined);
   return <>
-    <PageHead title="Users" note="Domain accounts appear here after their first sign-in. Their role comes from their domain group."><button className="primary" onClick={() => setEditing("new")}>Add user</button></PageHead>
+    <PageHead title="Users" note="Domain accounts appear here after their first sign-in. Their role comes from their domain group."><button className="primary" onClick={() => edit("new")}>Add user</button></PageHead>
     <ErrorNote message={error} />
-    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Type</th><th>Role</th><th>State</th><th>Authenticator app</th><th>Last sign-in</th><th /></tr></thead>
-      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.directory ? "Domain" : "Local"}</td><td>{u.role}</td><td>{u.disabled ? (u.directory ? "Blocked" : "Disabled") : "Enabled"}</td><td>{u.mfa ? "On" : "Not set up"}</td><td>{ago(u.lastLoginAt)}</td>
-        <td>{u.username !== me.username && <><button className="quiet" onClick={() => setEditing(u)}>Edit</button>{u.mfa && <button className="quiet" onClick={() => setResetting(u)}>Lost phone</button>}</>}</td></tr>)}</tbody></table></div>}
+    {data && <div className="table-wrap"><table><thead><tr><th>Username</th><th>Type</th><th>Role</th><th>Devices</th><th>State</th><th>Authenticator app</th><th>Last sign-in</th><th /></tr></thead>
+      <tbody>{data.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.directory ? "Domain" : "Local"}</td><td>{u.role}</td><td className="wrap">{u.role === "Administrator" || !u.scopeGroupIds ? "All" : groups?.filter(g => u.scopeGroupIds!.includes(g.id)).map(g => g.name).join(", ")}</td><td>{u.disabled ? (u.directory ? "Blocked" : "Disabled") : "Enabled"}</td><td>{u.mfa ? "On" : "Not set up"}</td><td>{ago(u.lastLoginAt)}</td>
+        <td>{u.username !== me.username && <><button className="quiet" onClick={() => edit(u)}>Edit</button>{u.mfa && <button className="quiet" onClick={() => setResetting(u)}>Lost phone</button>}</>}</td></tr>)}</tbody></table></div>}
     {resetting && <Dialog title={`Reset the authenticator app of ${resetting.username}?`} close={() => setResetting(undefined)}>
       <p>Until they set up a new phone, their password alone starts the sign-in. Make sure the request really comes from them.</p>
       <Form label="Reset" cancel={() => setResetting(undefined)} submit={async () => { await api(`/users/${resetting.id}/reset-mfa`, "POST"); setResetting(undefined); reload(); }}>{null}</Form></Dialog>}
     {editing === "new" && <Dialog title="Add user" close={close}><Form label="Add user" cancel={close} submit={async f => {
-      await api("/users", "POST", { username: f.get("username"), password: f.get("password"), role: f.get("role") }); close(); reload();
+      await api("/users", "POST", { username: f.get("username"), password: f.get("password"), role: f.get("role"), scopeGroupIds: scopeOf(f) }); close(); reload();
     }}><Field label="Username"><input name="username" required autoFocus autoComplete="off" /></Field>
-      <Field label="Password" hint="At least 12 characters"><input name="password" type="password" minLength={12} required autoComplete="new-password" /></Field><RoleSelect /></Form></Dialog>}
+      <Field label="Password" hint="At least 12 characters"><input name="password" type="password" minLength={12} required autoComplete="new-password" /></Field><RoleSelect value={role} change={setRole} /><Scope role={role} /></Form></Dialog>}
     {editing && editing !== "new" && <Dialog title={`Edit ${editing.username}`} close={close}><Form label="Save changes" cancel={close} submit={async f => {
-      await api(`/users/${editing.id}`, "PUT", { role: f.get("role"), disabled: f.get("disabled") === "on", newPassword: f.get("password") || null }); close(); reload();
-    }}>{editing.directory ? <><p>This account's role and password come from the domain. You can block it from using Outrider.</p><input type="hidden" name="role" value={editing.role} /></> : <><RoleSelect value={editing.role} />
+      await api(`/users/${editing.id}`, "PUT", { role: f.get("role"), disabled: f.get("disabled") === "on", newPassword: f.get("password") || null, scopeGroupIds: scopeOf(f) }); close(); reload();
+    }}>{editing.directory ? <><p>This account's role and password come from the domain. You can block it from using Outrider.</p><input type="hidden" name="role" value={editing.role} /></> : <><RoleSelect value={role} change={setRole} />
       <Field label="New password" hint="Leave empty to keep the current one"><input name="password" type="password" minLength={12} autoComplete="new-password" /></Field></>}
+      <Scope role={role} value={editing.scopeGroupIds} />
       <label className="check"><input type="checkbox" name="disabled" defaultChecked={editing.disabled} />{editing.directory ? "Block this account in Outrider" : "Disable this account"}</label></Form></Dialog>}
   </>;
 }

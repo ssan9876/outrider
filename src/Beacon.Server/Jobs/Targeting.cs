@@ -30,7 +30,7 @@ public static class Targeting
         var devices = db.Devices.AsNoTracking().Where(d => d.Status == DeviceStatus.Active);
         if (target is null || (target.All ? 1 : 0) + (target.GroupId is null ? 0 : 1) + (target.DeviceIds is null ? 0 : 1) + (target.Rules is null ? 0 : 1) != 1)
             return (null, "", "Choose which devices this is for.");
-        if (target.All) return (devices, "All devices", null);
+        if (target.All) return (devices, db.Limited ? "All devices this account may manage" : "All devices", null);
         if (target.DeviceIds is { } ids)
             return ids.Count is 0 or > 10_000 ? (null, "", "Choose between 1 and 10,000 devices.")
                 : (devices.Where(d => ids.Contains(d.Id)), ids.Count == 1 ? "1 chosen device" : $"{ids.Count:N0} chosen devices", null);

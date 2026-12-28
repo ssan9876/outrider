@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { ago, api, bytes, useApi, when, type DeviceUpdates, type PatchRing, type RestartMode, type Role, type Target, type UpdateDevice, type UpdateList, type WindowsUpdate } from "./api";
 import { JobTable } from "./Jobs";
 import { devices, PreviewNote, TargetPicker, usePreview } from "./Targets";
-import { Dialog, ErrorNote, Field, Form, PageHead, Pager } from "./ui";
+import { Dialog, ErrorNote, Field, Form, Limited, PageHead, Pager } from "./ui";
 
 const tabs = [["updates", "Updates"], ["rings", "Rings"], ["history", "History"]] as const;
 const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -23,7 +23,7 @@ export function PatchingPage({ role }: { role: Role }) {
   const rings = useApi<PatchRing[]>("/patching/rings", 15);
   const [editing, setEditing] = useState<PatchRing | "new">();
   const [scanning, setScanning] = useState(false);
-  const admin = role === "Administrator", operator = role !== "Viewer";
+  const admin = role === "Administrator", operator = role !== "Viewer", limited = useContext(Limited);
   return <>
     <PageHead title="Patching" note="Decide which Windows updates are installed, on which devices and when. Devices download them from Microsoft or from your own update server.">
       {operator && <button onClick={() => setScanning(true)}>Check for updates</button>}
@@ -34,8 +34,8 @@ export function PatchingPage({ role }: { role: Role }) {
       <p>A ring is a group of devices that receive updates together, in their own maintenance window. Start with a few test devices, then add a second ring for the rest.
         Until a device is in a ring, Outrider only shows what it is missing.</p>
       {admin && tab === "updates" && <button className="primary" onClick={() => { setParams({ tab: "rings" }); setEditing("new"); }}>Create the first ring</button>}</section>}
-    {tab === "updates" && rings.data && <Updates rings={rings.data} operator={operator} changed={rings.reload} />}
-    {tab === "rings" && rings.data && <Rings rings={rings.data} admin={admin} operator={operator} edit={setEditing} changed={rings.reload} />}
+    {tab === "updates" && rings.data && <Updates rings={rings.data} operator={operator && !limited} changed={rings.reload} />}
+    {tab === "rings" && rings.data && <Rings rings={rings.data} admin={admin} operator={operator && !limited} edit={setEditing} changed={rings.reload} />}
     {tab === "history" && <JobTable kind="Patching" />}
     {editing && <RingDialog ring={editing === "new" ? undefined : editing} first={rings.data?.length === 0} close={() => setEditing(undefined)} done={() => { setEditing(undefined); rings.reload(); }} />}
     {scanning && <ScanDialog close={() => setScanning(false)} />}

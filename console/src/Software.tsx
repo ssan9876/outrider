@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { ago, api, bytes, upload, useApi, type Detection, type DetectionKind, type Role, type PortalRequests, type SoftwarePackage, type Target } from "./api";
 import { JobTable } from "./Jobs";
 import { OfferDialog, Requests } from "./SelfService";
 import { devices, PreviewNote, TargetPicker, usePreview } from "./Targets";
-import { Dialog, ErrorNote, Field, Form, PageHead } from "./ui";
+import { Dialog, ErrorNote, Field, Form, Limited, PageHead } from "./ui";
 
 const title = (p: SoftwarePackage) => `${p.name} ${p.version}`.trim();
 
@@ -132,7 +132,7 @@ export function Deploy() {
   const [confirm, setConfirm] = useState<{ count: number; text: string; request: { startsAt?: string; ongoing: boolean } }>();
   const preview = usePreview(target, "software");
   const count = preview.data?.count ?? 0;
-  const fixed = !target || "deviceIds" in target;
+  const fixed = useContext(Limited) || !target || "deviceIds" in target;
   const future = ongoing && !fixed;
   if (!item) return <><Link className="back" to="/software">Software</Link><PageHead title="Deploy" /><ErrorNote message={error ?? (data && "This software is no longer in the library.")} /></>;
   const verb = uninstall ? "Uninstall" : "Install", heading = `${verb} ${title(item)}`;

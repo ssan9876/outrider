@@ -22,6 +22,8 @@ public sealed class User
     public DateTimeOffset? LastLoginAt { get; set; }
     /// <summary>The Active Directory object ID, for people who sign in with a domain account. They have no password here.</summary>
     public Guid? DirectoryId { get; set; }
+    /// <summary>Viewers and operators can be limited to the devices of these groups. Null means every device. Administrators are never limited.</summary>
+    public List<Guid>? ScopeGroupIds { get; set; }
     /// <summary>When the domain last confirmed this person's role.</summary>
     public DateTimeOffset? DirectoryCheckedAt { get; set; }
     /// <summary>The authenticator app's secret, encrypted with the server's keys.</summary>

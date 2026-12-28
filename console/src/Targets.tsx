@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useContext, useCallback, useEffect, useRef, useState } from "react";
 import { ago, api, useApi, type DeviceGroup, type DeviceList, type GroupRule, type Role, type RuleField, type RuleOperator, type Target, type TargetPreview } from "./api";
-import { Dialog, ErrorNote, Field, Form, PageHead } from "./ui";
+import { Dialog, ErrorNote, Field, Form, Limited, PageHead } from "./ui";
 
 const fields: Record<RuleField, [label: string, example: string]> = {
   Name: ["Name", "SALES-"], OperatingSystem: ["Operating system", "Windows 11"], Tag: ["Tag", "Office"], Domain: ["Domain", "lab.local"],
@@ -142,7 +142,7 @@ export function Groups({ role }: { role: Role }) {
   const { data, error, reload } = useApi<DeviceGroup[]>("/groups", 30);
   const [editing, setEditing] = useState<DeviceGroup | "new">();
   const [deleting, setDeleting] = useState<DeviceGroup>();
-  const operator = role !== "Viewer";
+  const operator = !useContext(Limited) && role !== "Viewer";
   return <>
     <PageHead title="Groups" note="Groups name the devices that questions, actions and software are for. Groups with rules keep themselves up to date.">
       {operator && <button className="primary" onClick={() => setEditing("new")}>New group</button>}</PageHead>

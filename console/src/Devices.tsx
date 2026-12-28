@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ago, api, size, useApi, when, type DeviceDetail, type DeviceList, type Role } from "./api";
 import { DevicePatches } from "./Patching";
 import { DeviceActions } from "./Jobs";
 import { devices } from "./Targets";
-import { Dialog, ErrorNote, Field, Form, PageHead, Pager, Status, Tags } from "./ui";
+import { Dialog, ErrorNote, Field, Form, Limited, PageHead, Pager, Status, Tags } from "./ui";
 
 export function Devices({ role }: { role: Role }) {
   const [params, setParams] = useSearchParams();
@@ -75,14 +75,14 @@ export function DeviceDetailPage({ role }: { role: Role }) {
   const [filter, setFilter] = useState("");
   const [actionError, setActionError] = useState<string>();
   if (!d) return <><PageHead title="Device" /><ErrorNote message={error} /></>;
-  const operator = role !== "Viewer", admin = role === "Administrator";
+  const operator = role !== "Viewer", admin = role === "Administrator", limited = useContext(Limited);
   const older = d.status === "Revoked" ? undefined : d.duplicates.find(x => Date.parse(x.enrolledAt) < Date.parse(d.enrolledAt));
   const finish = () => { setDialog(undefined); reload(); };
   const software = d.software.filter(s => `${s.name} ${s.publisher ?? ""}`.toLowerCase().includes(filter.toLowerCase()));
   return <>
     <Link className="back" to="/devices">Devices</Link>
     <PageHead title={d.hostname} note={<><Status status={d.status} online={d.online} /> Last seen {ago(d.lastSeenAt).toLowerCase()}</>}>
-      {operator && d.status === "Pending" && <button className="primary" onClick={() =>
+      {operator && !limited && d.status === "Pending" && <button className="primary" onClick={() =>
         api(`/devices/${id}/approve`, "POST").then(reload, (e: Error) => setActionError(e.message))}>Approve</button>}
       {operator && d.status === "Active" && <button onClick={() => navigate("/actions/new", { state: { deviceIds: [d.id] } })}>New action</button>}
       {operator && <button onClick={() => setDialog("tags")}>Edit tags</button>}

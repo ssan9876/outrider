@@ -23,15 +23,15 @@ public static class PatchApi
     {
         api.MapGet("/patching/updates", ListUpdates);
         api.MapGet("/patching/updates/{id:guid}/devices", UpdateDevices);
-        operators.MapPost("/patching/approvals", Approve);
-        operators.MapPost("/patching/declines", Decline);
+        operators.MapPost("/patching/approvals", Approve).ForAllDevices();
+        operators.MapPost("/patching/declines", Decline).ForAllDevices();
         operators.MapPost("/patching/scan", Scan);
         api.MapGet("/patching/rings", ListRings);
         admin.MapPost("/patching/rings", (RingRequest r, BeaconDb db, HttpContext http) => SaveRing(null, r, db, http));
         admin.MapPut("/patching/rings/{id:guid}", (Guid id, RingRequest r, BeaconDb db, HttpContext http) => SaveRing(id, r, db, http));
         admin.MapPost("/patching/rings/{id:guid}/move", MoveRing);
         admin.MapDelete("/patching/rings/{id:guid}", DeleteRing);
-        operators.MapPost("/patching/rings/{id:guid}/run", RunRing);
+        operators.MapPost("/patching/rings/{id:guid}/run", RunRing).ForAllDevices();
         api.MapGet("/devices/{id:guid}/updates", DeviceUpdates);
     }
 

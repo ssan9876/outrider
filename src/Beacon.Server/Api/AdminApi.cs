@@ -17,8 +17,8 @@ namespace Beacon.Server.Api;
 public sealed record SetupRequest(string Token, string Username, string Password);
 public sealed record LoginRequest(string Username, string Password);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
-public sealed record CreateUserRequest(string Username, string Password, UserRole Role);
-public sealed record UpdateUserRequest(UserRole Role, bool Disabled, string? NewPassword);
+public sealed record CreateUserRequest(string Username, string Password, UserRole Role, List<Guid>? ScopeGroupIds = null);
+public sealed record UpdateUserRequest(UserRole Role, bool Disabled, string? NewPassword, List<Guid>? ScopeGroupIds = null);
 public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags, bool ApproveFromDirectory = false);
 public sealed record TagsRequest(List<string> Tags);
 public sealed record ApproveRequest(List<Guid> Ids);
@@ -46,6 +46,7 @@ public static class AdminApi
         session.MapGet("/auth/me", async (BeaconDb db, ServerOptions options, HttpContext http) => await db.Users.Where(u => u.Id == http.UserId()).Select(u => new
         {
             u.Username, u.Role, directory = u.DirectoryId != null, mfa = u.MfaEnabledAt != null, mfaRequired = MfaApi.Required(options, u.Role), recoveryCodes = u.RecoveryCodeHashes.Count,
+            limitedTo = u.Role == UserRole.Administrator || u.ScopeGroupIds == null ? null : db.Groups.Where(g => u.ScopeGroupIds.Contains(g.Id)).OrderBy(g => g.Name).Select(g => g.Name).ToList(),
         }).SingleAsync());
         session.MapPost("/auth/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
         session.MapPost("/auth/password", ChangePassword).RequireRateLimiting("login");
@@ -54,8 +55,8 @@ public static class AdminApi
         api.MapGet("/dashboard", Dashboard);
         api.MapGet("/devices", ListDevices);
         api.MapGet("/devices/{id:guid}", GetDevice);
-        api.MapPost("/devices/{id:guid}/approve", ApproveDevice).RequireAuthorization(OperatorPolicy);
-        api.MapPost("/devices/approve", ApproveDevices).RequireAuthorization(OperatorPolicy);
+        api.MapPost("/devices/{id:guid}/approve", ApproveDevice).RequireAuthorization(OperatorPolicy).ForAllDevices();
+        api.MapPost("/devices/approve", ApproveDevices).RequireAuthorization(OperatorPolicy).ForAllDevices();
         api.MapPost("/devices/{id:guid}/merge", MergeDevice).RequireAuthorization(AdminPolicy);
         api.MapPut("/devices/{id:guid}/tags", SetTags).RequireAuthorization(OperatorPolicy);
         api.MapPost("/devices/{id:guid}/revoke", RevokeDevice).RequireAuthorization(AdminPolicy);
@@ -74,7 +75,7 @@ public static class AdminApi
         admin.MapPost("/enrollment-keys", CreateKey);
         admin.MapPost("/enrollment-keys/{id:guid}/revoke", RevokeKey);
         admin.MapGet("/users", async (BeaconDb db) => await db.Users.OrderBy(u => u.NormalizedUsername)
-            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt, directory = u.DirectoryId != null, mfa = u.MfaEnabledAt != null }).ToListAsync());
+            .Select(u => new { u.Id, u.Username, u.Role, u.Disabled, u.CreatedAt, u.LastLoginAt, directory = u.DirectoryId != null, mfa = u.MfaEnabledAt != null, u.ScopeGroupIds }).ToListAsync());
         admin.MapPost("/users", CreateUser);
         admin.MapPut("/users/{id:guid}", UpdateUser);
         admin.MapGet("/audit", async (BeaconDb db, long? before) => await db.Audit.AsNoTracking()
@@ -204,12 +205,19 @@ public static class AdminApi
         _ = Guid.TryParse(context.Principal?.FindFirstValue("stamp"), out var stamp);
         var confirmed = DateTimeOffset.UtcNow - DirectoryService.MaxUnconfirmed;
         var user = await db.Users.Where(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp
-            && (u.DirectoryId == null || u.DirectoryCheckedAt > confirmed)).Select(u => new { u.Role, mfa = u.MfaEnabledAt != null }).SingleOrDefaultAsync();
+            && (u.DirectoryId == null || u.DirectoryCheckedAt > confirmed)).Select(u => new { u.Role, mfa = u.MfaEnabledAt != null, u.ScopeGroupIds }).SingleOrDefaultAsync();
         if (user is not null)
         {
             // Kept per request rather than in the cookie, so it cannot go stale. Setting up the app replaces the stamp, so a
             // session of someone who has one did sign in with a code.
             context.HttpContext.Items[FullAccess] = user.mfa || !MfaApi.Required(context.HttpContext.RequestServices.GetRequiredService<ServerOptions>(), user.Role);
+            if (user.Role != UserRole.Administrator && user.ScopeGroupIds is { } groups)
+            {
+                var devices = new HashSet<Guid>();
+                foreach (var group in await db.Groups.AsNoTracking().Where(g => groups.Contains(g.Id)).ToListAsync())
+                    devices.UnionWith(await Targeting.InGroup(db, db.Devices.AsNoTracking(), group).Select(d => d.Id).ToListAsync());
+                db.LimitTo([.. devices]);
+            }
             return;
         }
         context.RejectPrincipal();
@@ -235,7 +243,7 @@ public static class AdminApi
             online,
             offline = total - online,
             pending = await db.Devices.CountAsync(d => d.Status == DeviceStatus.Pending),
-            missingAgents = await DirectoryApi.MissingCount(db),
+            missingAgents = db.Limited ? null : await DirectoryApi.MissingCount(db),
             failedActions = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
                 && db.Jobs.Any(j => j.Id == t.JobId && j.Kind == JobKind.Action)),
             failedInstalls = await db.JobDevices.CountAsync(t => t.Status == JobDeviceStatus.Failed && t.FinishedAt > week
@@ -250,7 +258,7 @@ public static class AdminApi
                 .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
             agentVersions = await active.GroupBy(d => d.AgentVersion)
                 .Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ThenBy(g => g.name).ToListAsync(),
-            activity = await db.Audit.AsNoTracking().Where(a => a.Action.StartsWith("device."))
+            activity = await db.Audit.AsNoTracking().Where(a => a.Action.StartsWith("device.") && !db.Limited)
                 .OrderByDescending(a => a.Id).Take(8).Select(a => new { a.Id, a.At, a.Action, a.Target, a.Actor }).ToListAsync(),
         });
     }
@@ -457,10 +465,12 @@ public static class AdminApi
         if (CheckUsername(request.Username) is { } nameError) return Problem(nameError);
         if (CheckPassword(request.Password) is { } passwordError) return Problem(passwordError);
         if (!Enum.IsDefined(request.Role)) return Problem("Unknown role.");
+        if (await CheckScope(db, request.Role, request.ScopeGroupIds) is { } scopeError) return Problem(scopeError);
         var user = NewUser(request.Username, request.Password, request.Role);
+        user.ScopeGroupIds = request.Role == UserRole.Administrator ? null : request.ScopeGroupIds;
         if (await db.Users.AnyAsync(u => u.NormalizedUsername == user.NormalizedUsername)) return Problem("That username is already in use.", 409);
         db.Users.Add(user);
-        db.AddAudit(http.Actor(), "user.created", user.Username, user.Role.ToString(), http.ClientIp());
+        db.AddAudit(http.Actor(), "user.created", user.Username, user.Role + await DescribeScope(db, user), http.ClientIp());
         await db.SaveChangesAsync();
         return Results.NoContent();
     }
@@ -477,6 +487,7 @@ public static class AdminApi
             return Problem("This person's role and password come from the domain.", 409);
         if ((request.Disabled || request.Role != UserRole.Administrator) && user.DirectoryId is null && !await HasOtherLocalAdmin(db, id))
             return Problem("This is the last local administrator, which you need if the domain is unavailable.", 409);
+        if (await CheckScope(db, request.Role, request.ScopeGroupIds) is { } scopeError) return Problem(scopeError);
         if (!string.IsNullOrEmpty(request.NewPassword))
         {
             if (CheckPassword(request.NewPassword) is { } error) return Problem(error);
@@ -485,15 +496,27 @@ public static class AdminApi
             user.FailedLogins = 0;
         }
         user.Role = request.Role;
+        user.ScopeGroupIds = request.Role == UserRole.Administrator ? null : request.ScopeGroupIds;
         user.Disabled = request.Disabled;
         user.SecurityStamp = Guid.NewGuid();
         db.AddAudit(http.Actor(), "user.updated", user.Username,
-            $"{user.Role}{(user.Disabled ? ", disabled" : "")}{(string.IsNullOrEmpty(request.NewPassword) ? "" : ", password reset")}", http.ClientIp());
+            $"{user.Role}{await DescribeScope(db, user)}{(user.Disabled ? ", disabled" : "")}{(string.IsNullOrEmpty(request.NewPassword) ? "" : ", password reset")}", http.ClientIp());
         await db.SaveChangesAsync();
         return Results.NoContent();
     }
 
+    private static async Task<string?> CheckScope(BeaconDb db, UserRole role, List<Guid>? groups) =>
+        role == UserRole.Administrator || groups is null ? null : groups.Count is 0 or > 50 ? "Choose between 1 and 50 groups, or all devices."
+        : await db.Groups.CountAsync(g => groups.Contains(g.Id)) != groups.Distinct().Count() ? "One of these groups no longer exists." : null;
+
+    private static async Task<string> DescribeScope(BeaconDb db, User user) => user.ScopeGroupIds is not { } ids ? ""
+        : ", only for " + string.Join(", ", await db.Groups.Where(g => ids.Contains(g.Id)).OrderBy(g => g.Name).Select(g => g.Name).ToListAsync());
+
     // ---- Helpers ----
+
+    /// <summary>For things that reach beyond a few groups. People who are limited to some groups cannot use them, whatever their role.</summary>
+    public static RouteHandlerBuilder ForAllDevices(this RouteHandlerBuilder route) => route.AddEndpointFilter(async (context, next) =>
+        context.HttpContext.RequestServices.GetRequiredService<BeaconDb>().Limited ? Problem("Your account is limited to some groups, and this affects other devices too.", 403) : await next(context));
 
     /// <summary>One local administrator must always remain, for when the domain cannot be reached.</summary>
     public static Task<bool> HasOtherLocalAdmin(BeaconDb db, Guid? except) =>

@@ -17,7 +17,7 @@ public static class DirectoryApi
     {
         api.MapGet("/directory", async (BeaconDb db) => await db.Directory.AsNoTracking().SingleOrDefaultAsync() is { } s
             ? Results.Ok(new { connected = true, s.Domain, s.LastSyncAt, s.LastError }) : Results.Ok(new { connected = false }));
-        api.MapGet("/directory/computers", Computers);
+        api.MapGet("/directory/computers", Computers).ForAllDevices();
         admin.MapGet("/directory/settings", async (BeaconDb db) => await db.Directory.AsNoTracking().SingleOrDefaultAsync() is { } s
             ? Results.Ok(new { s.Server, s.Account, s.AdminGroup, s.OperatorGroup, s.ViewerGroup, s.SyncMinutes, s.CertificateExpiresAt, renewsAutomatically = s.TrustedCaPem != null })
             : Results.NotFound());
