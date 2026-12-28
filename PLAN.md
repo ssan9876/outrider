@@ -1,6 +1,6 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-27: phases 1 to 7 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
+Status 2026-12-27: phases 1 to 8 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
 
 - **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
   install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
@@ -20,7 +20,12 @@ Status 2026-12-27: phases 1 to 7 are built. The product is called **Outrider**; 
   computer, and uninstall removing the shortcut. Covered only by automated tests: declining with an answer. Offers limited to AD groups have only
   been tested against test directories, not a real Windows domain. Not tested: two users signed in to one PC, browsers other than Edge, and portal traffic in the load test.
 - **Not tested yet:** the agent on Windows 11, the Arm64 agent, and server versions after 0.1.0 on Windows.
-- **Left for phase 8:** MFA, roles limited to device groups, second-admin approval, deleting old results, and stopping a script that is already running.
+- **Phase 8** was tested with the server on Ubuntu 24.04 and the x64 agent on Windows Server 2025: ending a running script together with a program it
+  started, an agent that replaces itself, waits for a running script first, and returns to the old version when the new one cannot check in, and a restore after
+  the certificates were lost, with the device still trusting the server. Browser tests cover sign-in codes, second approval, limited accounts, settings,
+  alerts, reports and charts. With 1,000 simulated devices all checking in at once, the server answers within 3 seconds. The security review was done by the
+  author of the code, not independently. Covered only by automated tests: alert mail (against a test mail server) and the waiting time after the test group.
+  Not tested: backup and restore on a Windows server.
 
 ## 1. Decisions
 

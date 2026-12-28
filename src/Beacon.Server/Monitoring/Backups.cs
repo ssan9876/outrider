@@ -197,6 +197,7 @@ public sealed class Backups(ServerOptions options)
             else { Console.Error.WriteLine("Usage: beacon-server backup | restore <file>"); return 2; }
             return 0;
         }
+        catch (InvalidDataException) { Console.Error.WriteLine("This file is damaged or not a backup."); return 1; }
         catch (Exception e) when (e is InvalidOperationException or IOException or NpgsqlException or UnauthorizedAccessException or FormatException) { Console.Error.WriteLine(e.Message); return 1; }
     }
 }
