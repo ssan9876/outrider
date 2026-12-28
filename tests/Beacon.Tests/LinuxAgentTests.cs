@@ -176,6 +176,7 @@ public sealed class LinuxAgentTests(ServerFixture server) : JobTestBase(server),
     [Fact]
     public void Reads_what_different_distributions_write()
     {
+        Assert.InRange(Platform.Uptime(), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(Environment.TickCount64 + 5000));
         Assert.Equal("Debian 13", InventoryCollector.OsName(["PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"", "NAME=\"Debian GNU/Linux\"", "VERSION_ID=\"13\""]));
         Assert.Equal("Rocky Linux 9.6", InventoryCollector.OsName(["NAME=\"Rocky Linux\"", "VERSION=\"9.6 (Blue Onyx)\"", "VERSION_ID=\"9.6\""]));
         Assert.Equal("Arch Linux", InventoryCollector.OsName(["NAME=\"Arch Linux\"", "ID=arch"]));

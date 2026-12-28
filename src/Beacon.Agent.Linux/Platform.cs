@@ -19,6 +19,9 @@ public static class Platform
     /// <summary>Tools that prepare an image empty this file, and the first start of a copy writes a new one.</summary>
     public static string? MachineId() => InventoryCollector.Read("/etc/machine-id") is { Length: 32 } id ? id : null;
     public static bool SetupFinished() => true;
+    /// <summary>A container shares the kernel clock with its host. This file shows the time since the container itself started.</summary>
+    public static TimeSpan Uptime() => InventoryCollector.Read("/proc/uptime")?.Split(' ')[0] is { } text
+        && double.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     public static void CheckedIn(AgentStore store, bool manageUpdates, ILogger log) { }
     public static void Unreachable(AgentStore store, ILogger log) { }

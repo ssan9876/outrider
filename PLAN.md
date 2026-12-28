@@ -29,8 +29,10 @@ Status 2026-12-27: phases 1 to 8 and the first part of phase 9 are built. The pr
 - **Phase 9, first part,** was tested with the Arm64 agent on Ubuntu 24.04 (in WSL, with systemd): install, repeat install, image mode with a new machine ID,
   uninstall, inventory, every built-in question, bash and Python scripts, stopping a script with its background programs, and four agent updates: a good one, one
   that does not start, one that starts but never checks in and was rolled back after five minutes, and another good one. Automated tests check that work for
-  one system never reaches the other. **Not tested yet:** the x64 Linux agent, other distributions, a real or virtual machine with its own firmware, the built-in
-  Linux actions, and the Windows agent since its code was split into shared and Windows parts (it only builds so far).
+  one system never reaches the other. Tested on real machines: Ubuntu 24.04 (Arm64)
+  and a Debian 13 container (x64) with every built-in Linux question and action, updates, rollback, image mode and removal; and Windows Server 2025 with the
+  update from 0.8.0, rollback, scripts, software and one Windows update. **Not tested yet:** distributions with RPM packages (Rocky, Fedora) and a real or
+  virtual Linux machine with its own firmware.
 
 ## 1. Decisions
 

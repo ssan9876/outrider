@@ -118,8 +118,16 @@ public sealed record BuiltIn(string Key, JobKind Kind, string Name, string Descr
             Question("version", "Distribution and kernel", "Name, version and running kernel", """. /etc/os-release; echo "$PRETTY_NAME, kernel $(uname -r)" """.Trim()),
             Question("updates", "Available updates", "Number of packages that could be updated, from the system's last check",
                 """
-                if command -v apt-get >/dev/null; then echo "$(apt-get -s -o Debug::NoLocking=true dist-upgrade | grep -c '^Inst')"
-                elif command -v dnf >/dev/null; then dnf -q -C check-update 2>/dev/null | awk 'NF == 3 { n++ } END { print n + 0 }'
+                if command -v apt-get >/dev/null; then
+                  if ls /var/lib/apt/lists/*_Packages* >/dev/null 2>&1; then apt-get -s -o Debug::NoLocking=true dist-upgrade | grep -c '^Inst' || true
+                  else echo 'Unknown, refresh the package lists first'; fi
+                elif command -v dnf >/dev/null; then
+                  list=$(dnf -q -C check-update 2>/dev/null)
+                  case $? in
+                    0) echo 0 ;;
+                    100) echo "$list" | awk '/^Obsoleting/ { exit } NF == 3 { n++ } END { print n + 0 }' ;;
+                    *) echo 'Unknown, refresh the package lists first' ;;
+                  esac
                 elif command -v checkupdates >/dev/null; then checkupdates 2>/dev/null | wc -l
                 else echo Unknown; fi
                 """),
@@ -133,7 +141,8 @@ public sealed record BuiltIn(string Key, JobKind Kind, string Name, string Descr
                 """
                 if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then echo 'On (ufw)'
                 elif systemctl is-active --quiet firewalld; then echo 'On (firewalld)'
-                elif command -v nft >/dev/null && nft list ruleset 2>/dev/null | grep -q 'hook input'; then echo 'On (nftables)'
+                # Rules that let everything in are not a firewall, and Debian has such rules by default.
+                elif command -v nft >/dev/null && nft list ruleset 2>/dev/null | awk '/chain /{ i = 0 } /hook input/{ i = 1; if (/policy drop/) on = 1 } i && /^[ \t]*(counter [a-z0-9 ]*)?(drop|reject)/{ on = 1 } END { exit !on }'; then echo 'On (nftables)'
                 else echo Off; fi
                 """),
             Question("root-login", "SSH sign-in as root", "The setting of the SSH server",

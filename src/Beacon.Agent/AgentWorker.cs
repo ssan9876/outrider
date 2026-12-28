@@ -142,7 +142,7 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         }
         var failure = _self.Failure();
         var response = await client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest(
-            Environment.MachineName, Version, DateTimeOffset.UtcNow.AddMilliseconds(-Environment.TickCount64),
+            Environment.MachineName, Version, DateTimeOffset.UtcNow - Platform.Uptime(),
             InventoryCollector.LoggedOnUser(), _inventory.Hash, _inventory.Inventory.Domain, SelfUpdater.Architecture, failure, Platform.Name), cancel);
         _self.CheckedIn(failure, response.Update is not null);
         if (response.DeviceId is { } id && store.LoadState() is { } state && state.DeviceId != id)

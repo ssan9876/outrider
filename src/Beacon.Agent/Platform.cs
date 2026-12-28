@@ -20,6 +20,7 @@ public static class Platform
 
     public static string? MachineId() => WindowsIdentityInfo.MachineSid();
     public static bool SetupFinished() => WindowsIdentityInfo.SetupFinished();
+    public static TimeSpan Uptime() => TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     public static void CheckedIn(AgentStore store, bool manageUpdates, ILogger log)
     {
