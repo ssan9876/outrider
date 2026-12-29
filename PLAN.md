@@ -31,14 +31,16 @@ Status 2026-12-28: phases 1 to 9 are built. The product is called **Outrider**; 
   that does not start, one that starts but never checks in and was rolled back after five minutes, and another good one. Automated tests check that work for
   one system never reaches the other. Tested on real machines: Ubuntu 24.04 (Arm64)
   and Debian 13 and Rocky 9 containers (x64) with every built-in Linux question and action, updates, rollback, image mode and removal; and Windows Server 2025 with the
-  update from 0.8.0, rollback, scripts, software and one Windows update. **Not tested yet:** SELinux in enforcing mode, other distributions, and a real or
-  virtual Linux machine with its own firmware.
+  update from 0.8.0, rollback, scripts, software and one Windows update. Virtual machines followed with 0.10.2 (next entry).
 - **Phase 9, second part** (0.10: software and updates on Linux) was tested in the lab on Ubuntu 24.04 (Arm64) and in Debian 13 and Rocky 9 containers (x64):
   software from a file and from the system's sources, 30 updates on Debian and 94 on Rocky with their security notices, without interrupting the agent; needrestart, a package on
   hold, a package that fails, a source that is down, a restart ordered by a ring, and automatic updates that return when the ring or the agent goes. On Windows Server 2025: agent
   update from 0.9.0, software from a zip and a script, version checks, exit codes and one update. The first real update window ran on BEACON-TEST with two security updates and a
-  restart. **Not tested yet:** Linux kernel updates (containers have none), SELinux in enforcing mode, Fedora with dnf 5 (its output is covered by automated tests only), and MSI
-  packages with the 0.10 agent.
+  restart. Virtual machines with 0.10.2: Rocky 9 (32 updates) and Fedora 45 with dnf 5 (86), both with SELinux enforcing, a new kernel
+  and a restart ordered by the ring; and Debian 13 with a new kernel package. They showed that no update could start under SELinux before 0.10.2, because systemd may not take over the agent's
+  pipes there. Windows 11 25H2 with Secure Boot and TPM: agent, MSI packages (install, upgrade, uninstall, failure), three updates, the restart notice for an ordinary user, and the
+  portal with two local users signed in one after the other. MSI packages also on Windows Server 2025. **Not tested yet:** the server on Windows since 0.1.0, with backup and restore;
+  Arm64 Windows; WSUS; alert mail through a real mail server; apps offered to a group of a real domain; and two people signed in at the same moment.
 
 ## 1. Decisions
 

@@ -63,15 +63,27 @@ public abstract partial class PackageManager
 
     /// <summary>
     /// A unit of its own. Updates can restart the agent, and a package tool that is cut off in the middle leaves the system half updated.
-    /// There is no time limit for the same reason.
+    /// There is no time limit for the same reason. The output goes through a file: SELinux keeps systemd from taking over the agent's pipes.
     /// </summary>
     protected static (int ExitCode, string Output) Work(string tool, params string[] arguments)
     {
         string[] settings = ["DEBIAN_FRONTEND=noninteractive", "APT_LISTCHANGES_FRONTEND=none", "LC_ALL=C.UTF-8", "HOME=/root"];
-        var (code, output, errors) = SystemdHelpers.IsSystemdService()
-            ? Platform.RunAll("systemd-run", ["--quiet", "--collect", "--wait", "--pipe", $"--unit=outrider-updates-{Guid.NewGuid().ToString("N")[..8]}", .. settings.Select(s => "--setenv=" + s), "--", tool, .. arguments], Timeout.InfiniteTimeSpan)
-            : Platform.RunAll("env", [.. settings, tool, .. arguments], Timeout.InfiniteTimeSpan);
-        return (code, Percent().Replace(output, "") + errors);
+        if (!SystemdHelpers.IsSystemdService())
+        {
+            var (plainCode, plain, plainErrors) = Platform.RunAll("env", [.. settings, tool, .. arguments], Timeout.InfiniteTimeSpan);
+            return (plainCode, Percent().Replace(plain, "") + plainErrors);
+        }
+        var unit = $"outrider-updates-{Guid.NewGuid().ToString("N")[..8]}";
+        var log = $"/run/{unit}.log";
+        try
+        {
+            using (new FileStream(log, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite })) { }
+            var (code, output, errors) = Platform.RunAll("systemd-run",
+                ["--quiet", "--collect", "--wait", "--unit=" + unit, .. settings.Select(s => "--setenv=" + s), "--", "/bin/sh", "-c", "log=$1; shift; exec \"$@\" >\"$log\" 2>&1", "sh", log, tool, .. arguments],
+                Timeout.InfiniteTimeSpan);
+            return (code, Percent().Replace(File.ReadAllText(log), "") + output + errors);
+        }
+        finally { File.Delete(log); }
     }
 
     /// <summary>dpkg counts up to 100% on one line, over and over.</summary>
