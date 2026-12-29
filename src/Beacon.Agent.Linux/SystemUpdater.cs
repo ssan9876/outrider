@@ -266,7 +266,7 @@ public static class AutomaticUpdates
     {
         var file = FileIn(directory);
         if (!File.Exists(file)) return false;
-        File.Delete(AptFile);
+        if (Directory.Exists(AptFolder)) File.Delete(AptFile); // Red Hat's systems have no such folder.
         try { foreach (var timer in AgentStore.Load<Earlier>(file)?.Timers ?? []) if (Timers.Contains(timer)) Platform.Run("systemctl", "enable", "--now", timer); }
         catch (System.Text.Json.JsonException) { } // Damaged. The timers then stay as they are.
         File.Delete(file);

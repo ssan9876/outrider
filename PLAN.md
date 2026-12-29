@@ -33,10 +33,12 @@ Status 2026-12-28: phases 1 to 9 are built. The product is called **Outrider**; 
   and Debian 13 and Rocky 9 containers (x64) with every built-in Linux question and action, updates, rollback, image mode and removal; and Windows Server 2025 with the
   update from 0.8.0, rollback, scripts, software and one Windows update. **Not tested yet:** SELinux in enforcing mode, other distributions, and a real or
   virtual Linux machine with its own firmware.
-- **Phase 9, second part** (0.10.0: software and updates on Linux) was tested so far only in the lab with the Arm64 agent on Ubuntu 24.04: a deb installed, recognized
-  and removed from the console; 14 updates in 53 packages, including systemd, installed through a ring without stopping the agent; a package on hold, a package that fails, a
-  package source that is down, a pending restart, and the return of the automatic updates. The version comparison is checked against `dpkg`. **Not tested yet:** dnf on a real
-  system (its output is covered by automated tests only), kernel updates and the restart, needrestart, and the changed Windows agent on a real PC.
+- **Phase 9, second part** (0.10: software and updates on Linux) was tested in the lab on Ubuntu 24.04 (Arm64) and in Debian 13 and Rocky 9 containers (x64):
+  software from a file and from the system's sources, 30 updates on Debian and 94 on Rocky with their security notices, without interrupting the agent; needrestart, a package on
+  hold, a package that fails, a source that is down, a restart ordered by a ring, and automatic updates that return when the ring or the agent goes. On Windows Server 2025: agent
+  update from 0.9.0, software from a zip and a script, version checks, exit codes and one update. The first real update window ran on BEACON-TEST with two security updates and a
+  restart. **Not tested yet:** Linux kernel updates (containers have none), SELinux in enforcing mode, Fedora with dnf 5 (its output is covered by automated tests only), and MSI
+  packages with the 0.10 agent.
 
 ## 1. Decisions
 
