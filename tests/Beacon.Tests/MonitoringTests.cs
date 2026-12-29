@@ -119,7 +119,7 @@ public sealed class MonitoringTests(ServerFixture server) : JobTestBase(server),
         {
             var ring = new PatchRing { Name = "K", TargetJson = "{}", TimeZone = "UTC", Enabled = false };
             db.Rings.Add(ring);
-            db.Updates.Add(new WindowsUpdate { Id = update, Title = "U", Category = "Security", FirstSeenAt = old });
+            db.Updates.Add(new SystemUpdate { Id = update, Title = "U", Category = "Security", FirstSeenAt = old });
             await db.SaveChangesAsync();
             db.Approvals.Add(new PatchApproval { UpdateId = update, RingId = ring.Id, At = old, By = "x" });
             db.DevicePatches.Add(new DevicePatch { DeviceId = device.Id, UpdateId = update, FirstSeenAt = old, State = PatchState.Missing });

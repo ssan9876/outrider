@@ -97,13 +97,14 @@ public static class JobApi
 
     private static async Task<IResult> Preview(PreviewRequest request, BeaconDb db, ServerOptions options)
     {
-        var (devices, text, problem) = await Targeting.ResolveAsync(db, request.Target, request.Software || request.Patches || request.Portal ? DevicePlatform.Windows : request.Platform);
+        var (devices, text, problem) = await Targeting.ResolveAsync(db, request.Target, request.Portal ? DevicePlatform.Windows : request.Software ? request.Platform ?? DevicePlatform.Windows : request.Platform);
         if (problem is not null) return AdminApi.Problem(problem);
         var cutoff = DateTimeOffset.UtcNow - options.OnlineWindow;
-        var found = await devices!.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.AgentVersion, online = d.LastSeenAt > cutoff }).ToListAsync();
+        var found = await devices!.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.AgentVersion, d.Platform, online = d.LastSeenAt > cutoff }).ToListAsync();
         return Results.Ok(new
         {
-            text, count = found.Count, online = found.Count(d => d.online), outdated = found.Count(d => !JobService.AgentIs(d.AgentVersion, request.Portal ? JobService.PortalAgent : request.Patches ? JobService.PatchAgent : request.Software ? JobService.SoftwareAgent : MinimumAgent)),
+            text, count = found.Count, online = found.Count(d => d.online), outdated = found.Count(d => request.Portal ? !JobService.AgentIs(d.AgentVersion, JobService.PortalAgent)
+                : request.Patches || request.Software ? !JobService.Supports(d.AgentVersion, request.Patches ? JobKind.Patching : JobKind.Deployment, d.Platform) : !JobService.AgentIs(d.AgentVersion, MinimumAgent)),
             sample = found.Take(10).Select(d => d.Hostname),
             // Lets the console show the names behind a list of ids.
             devices = request.Target.DeviceIds is null ? null : found.Select(d => new { d.Id, d.Hostname }),

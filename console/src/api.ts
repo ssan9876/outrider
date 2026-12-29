@@ -51,7 +51,7 @@ export type JobKind = "Question" | "Action" | "Deployment" | "Patching";
 export type DetectionKind = "Program" | "File" | "Script";
 export interface Detection { kind: DetectionKind; value: string; minimumVersion?: string }
 export interface SoftwarePackage {
-  id: string; name: string; version: string; description: string; fileName?: string; fileSize: number; sha256?: string; canUninstall: boolean; successCodes: number[];
+  id: string; platform: Platform; name: string; version: string; description: string; fileName?: string; fileSize: number; sha256?: string; canUninstall: boolean; successCodes: number[];
   installCommand?: string; uninstallCommand?: string; detection?: Detection | null; timeoutMinutes: number; updatedAt: string; updatedBy: string; openDeployments: number;
   offer: { offered: boolean; target?: Target | null; groups: string[]; approval: boolean };
 }
@@ -86,14 +86,14 @@ export interface Answers { total: number; items: { answer: string; count: number
 export type RestartMode = "Never" | "WhenSignedOut" | "Always";
 export interface PatchRing {
   id: string; name: string; enabled: boolean; target: Target; targetText: string; days: number[]; startMinute: number; durationMinutes: number; timeZone: string; restart: RestartMode; noticeMinutes: number;
-  turnOffAutomatic: boolean; autoApprove: boolean; promoteAfterDays?: number; catchUpDays?: number; maxConcurrent?: number; stopAfterFailures?: number;
-  devices: number; otherManager: number; outdated: number; missing: number; failed: number; restartPending: number; due: number; windowEnds?: string; nextWindow?: string;
+  turnOffAutomatic: boolean; autoApprove: boolean; autoApproveLinux: boolean; promoteAfterDays?: number; catchUpDays?: number; maxConcurrent?: number; stopAfterFailures?: number;
+  devices: number; linux: number; otherManager: number; outdated: number; missing: number; failed: number; restartPending: number; due: number; windowEnds?: string; nextWindow?: string;
 }
-export interface WindowsUpdate {
-  id: string; title: string; kb?: string; category: string; severity?: string; sizeBytes: number; releasedAt?: string; firstSeenAt: string; optional: boolean; declined: boolean;
+export interface SystemUpdate {
+  id: string; platform: Platform; title: string; kb?: string; category: string; severity?: string; sizeBytes: number; releasedAt?: string; firstSeenAt: string; optional: boolean; declined: boolean;
   missing: number; restart: number; installed: number; failed: number; approvals: { ringId: string; at: string; by: string }[];
 }
-export interface UpdateList { total: number; page: number; pageSize: number; items: WindowsUpdate[] }
+export interface UpdateList { total: number; page: number; pageSize: number; items: SystemUpdate[] }
 export interface UpdateDevice { deviceId: string; hostname: string; state: string; error?: string; installedAt?: string; ringId?: string }
 export interface DeviceUpdates {
   patchScanAt?: string; patchError?: string; restartPending: boolean; patchManager?: string; updateServer?: string; manageUpdates: boolean; ring?: string;

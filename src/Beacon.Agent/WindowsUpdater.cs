@@ -15,7 +15,6 @@ namespace Beacon.Agent;
 public sealed class WindowsUpdater(AgentStore store, ILogger log)
 {
     private const int Succeeded = 2, SucceededWithErrors = 3; // OperationResultCode
-    private static readonly TimeSpan ScanAge = TimeSpan.FromHours(6);
     /// <summary>Work that has begun may finish after the window, but not without end.</summary>
     private static readonly TimeSpan Overtime = TimeSpan.FromHours(3);
     private static readonly Dictionary<Guid, string> Categories = new()
@@ -29,32 +28,16 @@ public sealed class WindowsUpdater(AgentStore store, ILogger log)
     };
     private static readonly Guid Definitions = new("e0789628-ce08-4437-be74-2495b842f43b");
     private readonly SemaphoreSlim _turn = new(1, 1);
-    private readonly SemaphoreSlim _scanSoon = new(0, 1);
 
     private sealed record Found(UpdateInfo Info, object Update);
 
     // ---- Looking ----
 
-    /// <summary>Scans soon after the start, which is also after a restart, and then every few hours.</summary>
-    public async Task ScanRegularlyAsync(Func<ServerClient> connect, CancellationToken stop)
+    public Task ScanRegularlyAsync(Func<ServerClient> connect, CancellationToken stop) => UpdateSchedule.RunAsync(async () =>
     {
-        var wait = TimeSpan.FromSeconds(Random.Shared.Next(60, 240));
-        while (true)
-        {
-            await _scanSoon.WaitAsync(wait, stop);
-            wait = ScanAge * (0.8 + Random.Shared.NextDouble() * 0.4);
-            try
-            {
-                using var client = connect();
-                await ScanAsync(client, stop);
-            }
-            catch (Exception e) when (!stop.IsCancellationRequested)
-            {
-                log.LogWarning("The update scan could not be sent and will be repeated: {Message}", (e.InnerException ?? e).Message);
-                wait = TimeSpan.FromMinutes(Random.Shared.Next(15, 45));
-            }
-        }
-    }
+        using var client = connect();
+        await ScanAsync(client, stop);
+    }, log, stop);
 
     public async Task<PatchReport> ScanAsync(ServerClient client, CancellationToken stop)
     {

@@ -119,6 +119,58 @@ public sealed class LinuxAgentTests(ServerFixture server) : JobTestBase(server),
     }
 
     [Fact]
+    public async Task Installs_checks_and_removes_software()
+    {
+        await using var agent = await Agent();
+        var folder = Path.Combine(Path.GetTempPath(), $"app-{Guid.NewGuid():N}");
+        try
+        {
+            // An archive with a program that is started by name, which only works when its permissions survive.
+            using var packed = new MemoryStream();
+            await using (var zip = new GZipStream(packed, CompressionMode.Compress, leaveOpen: true))
+            await using (var tar = new TarWriter(zip))
+                await tar.WriteEntryAsync(new PaxTarEntry(TarEntryType.RegularFile, "app/setup")
+                {
+                    Mode = UnixFileMode.UserRead | UnixFileMode.UserExecute,
+                    DataStream = new MemoryStream("#!/bin/bash\nmkdir \"$1\" && echo 2 > \"$1/version\" && echo done\n"u8.ToArray()),
+                });
+            var archive = await Library("tool.tar.gz", packed.ToArray(), $"./app/setup {folder}", new { kind = "Script", value = $"[[ $(cat {folder}/version) == 2 ]]\r\n" }, $"rm -r {folder}");
+            Assert.Equal((JobDeviceStatus.Succeeded, "Installed"), await Outcome(archive, false));
+            Assert.Equal((JobDeviceStatus.Succeeded, "Already installed"), await Outcome(archive, false));
+            Assert.Equal((JobDeviceStatus.Succeeded, "Uninstalled"), await Outcome(archive, true));
+            Assert.False(Directory.Exists(folder));
+
+            // A single file can be started directly too, and its exit code counts. 3010 means nothing here.
+            var program = await Library("setup.sh", "#!/bin/sh\necho broken; exit 3010\n"u8.ToArray(), "./setup.sh", new { kind = "File", value = folder }, null);
+            Assert.Equal(JobDeviceStatus.Failed, (await Outcome(program, false)).Status);
+            var package = await Library(null, null, "true", new { kind = "Program", value = "bash", minimumVersion = "4" }, null);
+            Assert.Equal((JobDeviceStatus.Succeeded, "Already installed"), await Outcome(package, false));
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+
+        async Task<Guid> Library(string? name, byte[]? content, string command, object detection, string? uninstall)
+        {
+            string? hash = null;
+            if (content is not null)
+            {
+                var upload = await Server.Admin.PostAsync("/api/software/files", new ByteArrayContent(content));
+                Assert.True(upload.IsSuccessStatusCode, await upload.Content.ReadAsStringAsync());
+                hash = (await upload.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sha256").GetString();
+            }
+            var saved = await Server.Admin.PostAsJsonAsync("/api/software", new { platform = "Linux", name = $"App {Guid.NewGuid():N}", version = "1", fileName = name, sha256 = hash, installCommand = command, uninstallCommand = uninstall, detection, timeoutMinutes = 5 });
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+            return (await saved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        async Task<(JobDeviceStatus Status, string? Note)> Outcome(Guid package, bool uninstall)
+        {
+            var started = await Server.Admin.PostAsJsonAsync("/api/deployments", new { packageId = package, uninstall, target = new { deviceIds = new[] { agent.Id } }, expectedDevices = 1, expiresMinutes = 60, retries = 0 });
+            Assert.True(started.IsSuccessStatusCode, await started.Content.ReadAsStringAsync());
+            var row = await Finished((await started.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+            return (row.Status, row.Note);
+        }
+    }
+
+    [Fact]
     public async Task Work_for_one_system_never_reaches_the_other()
     {
         var windows = await Device("MIX-WIN");
@@ -142,11 +194,12 @@ public sealed class LinuxAgentTests(ServerFixture server) : JobTestBase(server),
         await Db(db => db.Jobs.Where(j => j.Id == one).ExecuteUpdateAsync(s => s.SetProperty(j => j.Platform, DevicePlatform.Linux)));
         Assert.Empty(await Work(windows));
 
-        // Update rings are for Windows.
+        // An update ring covers both.
         var ring = await Server.Admin.PostAsJsonAsync("/api/patching/rings", new { name = "Mixed", enabled = true, target = rules, days = new[] { 0 }, startMinute = 0, durationMinutes = 60, timeZone = "UTC", restart = "Never", noticeMinutes = 15 });
         Assert.True(ring.IsSuccessStatusCode, await ring.Content.ReadAsStringAsync());
         Assert.NotNull(await Db(db => db.Devices.Where(d => d.Id == windows.Id).Select(d => d.RingId).SingleAsync()));
-        Assert.Null(await Db(db => db.Devices.Where(d => d.Id == linux.Id).Select(d => d.RingId).SingleAsync()));
+        Assert.NotNull(await Db(db => db.Devices.Where(d => d.Id == linux.Id).Select(d => d.RingId).SingleAsync()));
+        await Db(db => db.Rings.ExecuteDeleteAsync());
     }
 
     [Fact]

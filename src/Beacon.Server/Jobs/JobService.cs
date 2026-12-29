@@ -24,6 +24,8 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     public static readonly Version SoftwareAgent = new(0, 5);
     /// <summary>The first agent that can install updates.</summary>
     public static readonly Version PatchAgent = new(0, 6);
+    /// <summary>The first agent that can do both on Linux.</summary>
+    public static readonly Version LinuxAgent = new(0, 10);
     /// <summary>The first agent with the self-service portal.</summary>
     public static readonly Version PortalAgent = new(0, 7);
 
@@ -33,7 +35,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     private static readonly TimeSpan ApprovalTime = TimeSpan.FromDays(7);
 
     /// <summary>An older agent would refuse the work, so it waits until the agent is updated.</summary>
-    private static bool Supports(string agent, JobKind kind) => kind switch { JobKind.Deployment => AgentIs(agent, SoftwareAgent), JobKind.Patching => AgentIs(agent, PatchAgent), _ => true };
+    public static bool Supports(string agent, JobKind kind, DevicePlatform platform) => kind switch { JobKind.Deployment or JobKind.Patching when platform == DevicePlatform.Linux => AgentIs(agent, LinuxAgent), JobKind.Deployment => AgentIs(agent, SoftwareAgent), JobKind.Patching => AgentIs(agent, PatchAgent), _ => true };
 
     public static bool AgentIs(string agent, Version minimum) => Version.TryParse(agent.Split('-', '+')[0], out var version) && version >= minimum;
 
@@ -189,7 +191,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         {
             var job = item.Job;
             var question = job.Kind == JobKind.Question;
-            if (question ? questions == QuestionsAtOnce : busy || !Supports(agent, job.Kind)) continue;
+            if (question ? questions == QuestionsAtOnce : busy || !Supports(agent, job.Kind, job.Platform)) continue;
             await using var tx = await db.Database.BeginTransactionAsync(cancel);
             if (job.MaxConcurrent is { } max)
             {
@@ -219,7 +221,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
         if (free <= 0) return;
         var waiting = await db.JobDevices.Where(t => t.JobId == jobId && t.Status == JobDeviceStatus.Waiting && (t.NotBefore == null || t.NotBefore <= now)).OrderBy(t => t.Hostname)
             .Join(db.Devices, t => t.DeviceId, d => d.Id, (t, d) => new { d.Id, d.AgentVersion }).ToListAsync(cancel);
-        foreach (var device in waiting.Where(d => signal.IsConnected(d.Id) && Supports(d.AgentVersion, job.Kind)).Take(free)) signal.Wake(device.Id);
+        foreach (var device in waiting.Where(d => signal.IsConnected(d.Id) && Supports(d.AgentVersion, job.Kind, job.Platform)).Take(free)) signal.Wake(device.Id);
     }
 
     // ---- Results ----

@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO.Compression;
 using System.ServiceProcess;
 using System.Text;
 using Beacon.Agent.Portal;
@@ -35,6 +37,20 @@ public static class Platform
     }
 
     public static void Leaving(AgentStore store) { if (store.IsMachine) AutomaticUpdates.Restore(store.Directory); }
+
+    // ---- Installing software ----
+
+    /// <summary>Windows Installer runs only one installation at a time.</summary>
+    public const int InstallerBusy = 1618;
+    public static readonly int[] RestartCodes = [3010, 1641];
+    public static bool IsArchive(string name) => SoftwareOrder.IsArchive(name, linux: false);
+    public static Task ExtractAsync(string file, string name, string folder, CancellationToken stop) => ZipFile.ExtractToDirectoryAsync(file, folder, stop);
+    public static void MakeUsable(string file) { }
+    public static string? FileVersion(string path)
+    {
+        var version = FileVersionInfo.GetVersionInfo(path);
+        return $"{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart}";
+    }
 
     public static Task ServePortalAsync(Func<PortalQuery, CancellationToken, Task<PortalView>> ask, ILogger log, CancellationToken stop) => PortalPipe.ServeAsync(ask, log, stop);
 

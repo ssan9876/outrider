@@ -73,11 +73,23 @@ public class ServerFixture : IAsyncLifetime
         return new TestDevice(config, response.DeviceId, TestDevice.Bind(response.CertificatePem, key));
     }
 
+    private static readonly HashSet<int> Taken = [];
+
+    /// <summary>Below the range that outgoing connections use, because one of them could take the port before the server does.</summary>
     private static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        while (true)
+        {
+            var port = Random.Shared.Next(20000, 32000);
+            lock (Taken) if (!Taken.Add(port)) continue;
+            try
+            {
+                using var listener = new TcpListener(IPAddress.IPv6Any, port);
+                listener.Start();
+                return port;
+            }
+            catch (SocketException) { }
+        }
     }
 
     private async Task Sql(string sql)

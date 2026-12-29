@@ -93,7 +93,7 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     {d.duplicates.length > 0 && <p className="notice">Same hardware ID as {d.duplicates.map((x, i) =>
       <span key={x.id}>{i > 0 && ", "}<Link to={`/devices/${x.id}`}>{x.hostname}</Link></span>)}. {older ? "If this PC was re-imaged, merge the records to keep its history." : "If the PC was re-imaged, open the newer record to merge them."}
       {admin && older && <> <button className="quiet" onClick={() => setDialog("merge")}>Merge records</button></>}</p>}
-    <div className="tabs" role="tablist">{tabs.filter(t => t !== "Updates" || d.platform !== "Linux").map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
+    <div className="tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}
       {t === "Software" && ` (${d.software.length})`}</button>)}</div>
     {tab === "Overview" && <div className="columns">
       <Facts title="System" rows={[["Operating system", [d.osName, d.osVersion].filter(Boolean).join(" ")], [d.platform === "Linux" ? "Kernel" : "Build", d.osBuild], ["Architecture", d.architecture],
@@ -116,8 +116,8 @@ export function DeviceDetailPage({ role }: { role: Role }) {
     {tab === "Software" && <><div className="filters"><input type="search" aria-label="Filter software" placeholder="Filter by name or publisher" value={filter} onChange={e => setFilter(e.target.value)} /></div>
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>Version</th><th>Publisher</th></tr></thead>
         <tbody>{software.map((s, i) => <tr key={i}><td>{s.name}</td><td>{s.version}</td><td>{s.publisher}</td></tr>)}</tbody></table></div></>}
-    {tab === "Updates" && <><DevicePatches id={d.id} /><h2 className="after">Installed, as reported by Windows</h2><div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>Installed</th></tr></thead>
-      <tbody>{d.inventory?.patches.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.description}</td><td>{p.installedOn}</td></tr>)}</tbody></table></div></>}
+    {tab === "Updates" && <><DevicePatches id={d.id} />{d.platform === "Windows" && <><h2 className="after">Installed, as reported by Windows</h2><div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>Installed</th></tr></thead>
+      <tbody>{d.inventory?.patches.map(p => <tr key={p.id}><td>{p.id}</td><td>{p.description}</td><td>{p.installedOn}</td></tr>)}</tbody></table></div></>}</>}
     {tab === "Actions" && <DeviceActions id={d.id} operator={operator} />}
 
     {dialog === "tags" && <Dialog title="Edit tags" close={() => setDialog(undefined)}><Form label="Save tags" cancel={() => setDialog(undefined)} submit={async f => {

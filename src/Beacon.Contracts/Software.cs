@@ -7,11 +7,11 @@ namespace Beacon.Contracts;
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
 public enum DetectionKind
 {
-    /// <summary>A name in Windows' list of installed programs. "*" stands for any text.</summary>
+    /// <summary>A name in Windows' list of installed programs, or a package on Linux. "*" stands for any text.</summary>
     Program,
     /// <summary>A file or folder. Environment variables such as %ProgramFiles% are allowed.</summary>
     File,
-    /// <summary>A PowerShell script that ends with exit code 0 when the software is installed.</summary>
+    /// <summary>A PowerShell or shell script that ends with exit code 0 when the software is installed.</summary>
     Script,
 }
 
@@ -36,6 +36,8 @@ public sealed record Detection(DetectionKind Kind, string Value, string? Minimum
     public static List<long>? Numbers(string? version)
     {
         var numbers = new List<long>();
+        // Linux packages can have an epoch in front, as in "1:9.6". People do not know it, so it does not count.
+        if (version?.IndexOf(':') is > 0 and var colon && version[..colon].Trim().All(char.IsAsciiDigit)) version = version[(colon + 1)..];
         foreach (var part in (version ?? "").Trim().TrimStart('v', 'V').Split('.', ',', '-', '+', ' '))
         {
             var digits = new string([.. part.TakeWhile(char.IsAsciiDigit)]);
@@ -59,8 +61,9 @@ public sealed record SoftwareOrder(string Name, string Version, bool Uninstall, 
     public static SoftwareOrder Parse(string json) => JsonSerializer.Deserialize<SoftwareOrder>(json, JsonSerializerOptions.Web)!;
     public string ToJson() => JsonSerializer.Serialize(this, JsonSerializerOptions.Web);
 
-    /// <summary>A zip is unpacked first, for installers that consist of many files.</summary>
-    [JsonIgnore] public bool IsArchive => FileName?.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) == true;
+    /// <summary>An archive is unpacked first, for installers that consist of many files.</summary>
+    public static bool IsArchive(string name, bool linux) =>
+        (linux ? new[] { ".zip", ".tar.gz", ".tgz", ".tar" } : [".zip"]).Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed record ProgressReport(int Attempt, string Text);

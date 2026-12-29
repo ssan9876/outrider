@@ -13,8 +13,16 @@ public static partial class ScriptRunner
     public static Task<JobResult> RunAsync(string scriptPath, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel = default)
     {
         var program = Interpreter(File.ReadLines(scriptPath).FirstOrDefault() ?? "", File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh");
+        return RunAsync([.. program, scriptPath], "/", timeoutSeconds, maxOutput, stop, cancel);
+    }
+
+    public static Task<JobResult> RunCommandAsync(string command, string folder, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel = default) =>
+        RunAsync([File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh", "-c", command], folder, timeoutSeconds, maxOutput, stop, cancel);
+
+    private static Task<JobResult> RunAsync(string[] program, string folder, int timeoutSeconds, int maxOutput, CancellationToken stop, CancellationToken cancel)
+    {
         // Its own session, so that stopping also reaches programs that the script moved to the background.
-        var start = new ProcessStartInfo("setsid", [.. program, scriptPath]) { WorkingDirectory = "/" };
+        var start = new ProcessStartInfo("setsid", program) { WorkingDirectory = folder };
         // Meant for the service itself. A script that starts a service could otherwise report to systemd in the agent's name.
         foreach (var name in new[] { "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID", "INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "LISTEN_FDS" }) start.Environment.Remove(name);
         start.Environment["PATH"] = UsualPath;

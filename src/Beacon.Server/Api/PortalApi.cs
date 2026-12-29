@@ -57,6 +57,7 @@ public static partial class PortalApi
     private static async Task<IResult> Offer(Guid id, OfferRequest request, BeaconDb db, DirectoryService directory, HttpContext http)
     {
         if (await db.Packages.FindAsync(id) is not { } package) return Results.NotFound();
+        if (package.Platform != DevicePlatform.Windows) return AdminApi.Problem("Company Apps exists only on Windows.", 409);
         var text = "";
         if (request.Offered)
         {

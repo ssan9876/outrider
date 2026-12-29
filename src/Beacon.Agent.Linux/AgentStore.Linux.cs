@@ -16,6 +16,8 @@ public sealed partial class AgentStore
 {
     private const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     public static string DefaultDirectory { get; } = "/var/lib/outrider-agent";
+    /// <summary>False in tests, which must not change the system.</summary>
+    public bool IsMachine => Directory == DefaultDirectory;
 
     private static void Protect(string directory)
     {

@@ -17,7 +17,7 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
     /// <summary>With less time than this left, a window is not worth starting.</summary>
     private static readonly TimeSpan Shortest = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CatchUpTime = TimeSpan.FromHours(4);
-    private const int MaxUpdates = 500;
+    private const int MaxUpdates = 500, MaxLinuxUpdates = 2000;
     private readonly SemaphoreSlim _turn = new(1, 1);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -56,7 +56,7 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
                 {
                     // Never forces a restart, because these devices are likely in use.
                     var restart = ring.Restart == RestartMode.Never ? RestartMode.Never : RestartMode.WhenSignedOut;
-                    if (await StartAsync(db, ring, now + CatchUpTime, restart, $"Overdue updates for {ring.Name}", Actor, null, now, days, cancel) is null) continue;
+                    if (await StartAsync(db, ring, now + CatchUpTime, restart, $"Overdue updates for {ring.Name}", Actor, null, now, days, cancel) is []) continue;
                     ring.LastCatchUpAt = now;
                     await db.SaveChangesAsync(cancel);
                 }
@@ -71,7 +71,7 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
         var wanted = new Dictionary<Guid, PatchRing>();
         foreach (var ring in rings)
         {
-            var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(ring.TargetJson), DevicePlatform.Windows);
+            var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(ring.TargetJson), null);
             if (problem is null) foreach (var id in await found!.Select(d => d.Id).ToListAsync(cancel)) wanted.TryAdd(id, ring);
         }
         var current = await db.Devices.Select(d => new { d.Id, d.RingId, d.ManageUpdates, d.PatchManager }).ToListAsync(cancel);
@@ -87,9 +87,10 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
         foreach (var ring in rings.Where(r => r.Enabled))
         {
             var open = db.Updates.Where(u => !u.Declined && !db.Approvals.Any(a => a.UpdateId == u.Id && a.RingId == ring.Id));
-            var found = new List<WindowsUpdate>();
+            var found = new List<SystemUpdate>();
             if (ring.AutoApprove)
                 found.AddRange(await open.Where(u => !u.Optional && (u.Category == UpdateCategories.Security || u.Category == UpdateCategories.Critical)).ToListAsync(cancel));
+            if (ring.AutoApproveLinux) found.AddRange(await open.Where(u => u.Platform == DevicePlatform.Linux && !u.Optional).ToListAsync(cancel));
             if (ring.PromoteAfterDays is { } days && before is { } previous)
             {
                 var since = now.AddDays(-days);
@@ -128,9 +129,9 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
 
     public static async Task<int> CountDueAsync(BeaconDb db, PatchRing ring, DateTimeOffset now) => await (await DueAsync(db, ring, ring.Restart, now, null)).CountAsync();
 
-    /// <summary>Starts the ring's approved updates. Returns null when no device has anything to do or the number is not the expected one.</summary>
+    /// <summary>Starts the ring's approved updates. One job for each system. Returns none when no device has anything to do or the number is not the expected one.</summary>
     /// <param name="overdueDays">Only online devices that are still missing an update this long after its approval.</param>
-    public async Task<Guid?> StartAsync(BeaconDb db, PatchRing ring, DateTimeOffset until, RestartMode restart, string name, string actor, int? expected, DateTimeOffset now, int? overdueDays, CancellationToken cancel, string? ip = null)
+    public async Task<List<Guid>> StartAsync(BeaconDb db, PatchRing ring, DateTimeOffset until, RestartMode restart, string name, string actor, int? expected, DateTimeOffset now, int? overdueDays, CancellationToken cancel, string? ip = null)
     {
         var due = await DueAsync(db, ring, restart, now, overdueDays, cancel);
         if (overdueDays is not null)
@@ -138,25 +139,35 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
             var cutoff = now - options.OnlineWindow;
             due = due.Where(d => d.LastSeenAt > cutoff);
         }
-        var devices = (await due.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname }).ToListAsync(cancel)).Select(d => (d.Id, d.Hostname)).ToList();
-        if (devices.Count == 0 || (expected is not null && expected != devices.Count)) return null;
+        var devices = (await due.OrderBy(d => d.Hostname).Select(d => new { d.Id, d.Hostname, d.Platform }).ToListAsync(cancel)).ToList();
+        if (devices.Count == 0 || (expected is not null && expected != devices.Count)) return [];
         // Every device gets the whole list and installs what it is missing, so a scan that is a little old does no harm.
         var recent = now.AddDays(-60);
-        var updates = await db.Approvals.Where(a => a.RingId == ring.Id && db.Updates.Any(u => u.Id == a.UpdateId && !u.Declined)
-                && (a.At > recent || db.DevicePatches.Any(p => p.UpdateId == a.UpdateId && p.State == PatchState.Missing)))
-            .OrderByDescending(a => a.At).Select(a => a.UpdateId).Take(MaxUpdates).ToListAsync(cancel);
         until = DateTimeOffset.FromUnixTimeSeconds(until.ToUnixTimeSeconds());
-        var job = Create(name, $"Ring: {ring.Name}", actor, now, until, new PatchOrder(updates, restart, ring.NoticeMinutes, until));
-        (job.RingId, job.MaxConcurrent, job.StopAfterFailures) = (ring.Id, ring.MaxConcurrent, ring.StopAfterFailures);
-        db.AddAudit(actor, "patching.started", name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}, {updates.Count:N0} approved {(updates.Count == 1 ? "update" : "updates")}", ip);
-        await jobs.CreateAsync(db, job, devices, cancel);
-        return job.Id;
+        var systems = devices.GroupBy(d => d.Platform).OrderBy(g => g.Key).ToList();
+        var started = new List<Guid>();
+        foreach (var system in systems)
+        {
+            // Linux packages are replaced so often that approvals of old versions would fill the list. Only what some device lacks counts there.
+            var linux = system.Key == DevicePlatform.Linux;
+            var updates = await db.Approvals.Where(a => a.RingId == ring.Id && db.Updates.Any(u => u.Id == a.UpdateId && !u.Declined && u.Platform == system.Key)
+                    && ((!linux && a.At > recent) || db.DevicePatches.Any(p => p.UpdateId == a.UpdateId && p.State == PatchState.Missing)))
+                .OrderByDescending(a => a.At).Select(a => a.UpdateId).Take(linux ? MaxLinuxUpdates : MaxUpdates).ToListAsync(cancel);
+            var title = systems.Count > 1 ? $"{name}, {system.Key}" : name;
+            var job = Create(title, $"Ring: {ring.Name}", actor, now, until, new PatchOrder(updates, restart, ring.NoticeMinutes, until), system.Key);
+            (job.RingId, job.MaxConcurrent, job.StopAfterFailures) = (ring.Id, ring.MaxConcurrent, ring.StopAfterFailures);
+            var count = system.Count();
+            db.AddAudit(actor, "patching.started", title, $"{count:N0} {(count == 1 ? "device" : "devices")}, {updates.Count:N0} approved {(updates.Count == 1 ? "update" : "updates")}", ip);
+            await jobs.CreateAsync(db, job, [.. system.Select(d => (d.Id, d.Hostname))], cancel);
+            started.Add(job.Id);
+        }
+        return started;
     }
 
-    public static Job Create(string name, string target, string actor, DateTimeOffset now, DateTimeOffset until, PatchOrder order) => new()
+    public static Job Create(string name, string target, string actor, DateTimeOffset now, DateTimeOffset until, PatchOrder order, DevicePlatform platform) => new()
     {
         // Agents report at least every few minutes while they work, so this only measures silence.
-        Kind = JobKind.Patching, Name = name, Script = "", TimeoutSeconds = 3600, TargetText = target, CreatedAt = now, CreatedBy = actor, ExpiresAt = until, SignerPem = "", Patches = order.ToJson(),
+        Kind = JobKind.Patching, Platform = platform, Name = name, Script = "", TimeoutSeconds = 3600, TargetText = target, CreatedAt = now, CreatedBy = actor, ExpiresAt = until, SignerPem = "", Patches = order.ToJson(),
     };
 
     // ---- What devices report ----
@@ -167,8 +178,8 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
         device.PatchManager = AgentApi.Clean(report.Manager, 100);
         device.UpdateServer = AgentApi.Clean(report.UpdateServer, 300);
         device.RestartPending = report.RestartPending;
-        device.PatchError = AgentApi.Clean(report.Error, 500);
-        if (device.PatchError is not null)
+        device.PatchError = AgentApi.Clean(report.Error ?? report.Warning, 500);
+        if (report.Error is not null)
         {
             await db.SaveChangesAsync(); // The earlier list stays, because an unsuccessful scan says nothing about updates.
             return;
@@ -183,9 +194,18 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
             var category = UpdateCategories.All.Contains(u.Category) ? u.Category : UpdateCategories.Other;
             var (title, kb, severity, size, released) = (AgentApi.Clean(u.Title, 300)!, AgentApi.Clean(u.Kb, 50), AgentApi.Clean(u.Severity, 50), Math.Max(0, u.SizeBytes), u.ReleasedAt?.ToUniversalTime());
             await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO "Updates" ("Id", "Title", "Kb", "Category", "Severity", "SizeBytes", "ReleasedAt", "FirstSeenAt", "Optional", "Declined")
-                VALUES ({u.Id}, {title}, {kb}, {category}, {severity}, {size}, {released}, {now}, {u.Optional}, false) ON CONFLICT DO NOTHING
+                INSERT INTO "Updates" ("Id", "Title", "Kb", "Category", "Severity", "SizeBytes", "ReleasedAt", "FirstSeenAt", "Optional", "Declined", "Platform")
+                VALUES ({u.Id}, {title}, {kb}, {category}, {severity}, {size}, {released}, {now}, {u.Optional}, false, {device.Platform.ToString()}) ON CONFLICT DO NOTHING
                 """);
+        }
+        if (device.Platform == DevicePlatform.Linux)
+        {
+            // Another device may have fewer packages of the same source, or the notice came later. The most serious answer counts.
+            foreach (var u in missing.Where(m => known.Contains(m.Id) && m.Category == UpdateCategories.Security))
+                await db.Updates.Where(x => x.Id == u.Id && x.Platform == DevicePlatform.Linux && x.Category != UpdateCategories.Security)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Category, UpdateCategories.Security).SetProperty(x => x.Severity, AgentApi.Clean(u.Severity, 50)).SetProperty(x => x.Kb, AgentApi.Clean(u.Kb, 50)));
+            var old = now.AddDays(-180);
+            await db.DevicePatches.Where(p => p.DeviceId == device.Id && p.State == PatchState.Installed && p.InstalledAt < old).ExecuteDeleteAsync();
         }
         // Two reports of one device must not mix.
         await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM "Devices" WHERE "Id" = {device.Id} FOR UPDATE""");

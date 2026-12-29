@@ -204,6 +204,8 @@ public sealed class PatchRing
     public bool TurnOffAutomatic { get; set; }
     /// <summary>Approve new security and critical updates here without asking.</summary>
     public bool AutoApprove { get; set; }
+    /// <summary>Approve every other update for Linux here too. A distribution publishes far more of them than Microsoft does.</summary>
+    public bool AutoApproveLinux { get; set; }
     /// <summary>Take over updates that were approved for the ring before this many days ago and worked there. Null: by hand.</summary>
     public int? PromoteAfterDays { get; set; }
     /// <summary>Install outside the window on devices that are still missing an update this many days after its approval. Null: never.</summary>
@@ -218,8 +220,9 @@ public sealed class PatchRing
 }
 
 /// <summary>An update that some device has reported as missing.</summary>
-public sealed class WindowsUpdate
+public sealed class SystemUpdate
 {
+    public DevicePlatform Platform { get; set; }
     /// <summary>Windows Update's own ID.</summary>
     public Guid Id { get; set; }
     public required string Title { get; set; }
@@ -259,6 +262,7 @@ public sealed class DevicePatch
 public sealed class SoftwarePackage
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
+    public DevicePlatform Platform { get; set; }
     public required string Name { get; set; }
     public string Version { get; set; } = "";
     public string Description { get; set; } = "";

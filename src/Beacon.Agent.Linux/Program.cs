@@ -22,6 +22,9 @@ try
         case ["inventory"]:
             Console.WriteLine(JsonSerializer.Serialize(InventoryCollector.Collect().Inventory, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
+        case ["updates"]:
+            Console.WriteLine(JsonSerializer.Serialize(SystemUpdater.ScanNow(), new JsonSerializerOptions { WriteIndented = true }));
+            return 0;
         case ["status"]: return Commands.Status(new AgentStore(data));
         case ["install", var file]: return Installation.Install(new AgentStore(data), file, image: false);
         case ["install", var file, "--image"]: return Installation.Install(new AgentStore(data), file, image: true);
@@ -36,7 +39,7 @@ try
             return 0;
         case ["apply-update"]: return await SelfUpdater.ApplyAsync(new AgentStore(data)); // Started by the service, from a copy of this program.
         default:
-            Console.Error.WriteLine("Commands: status | inventory | version | install <agent-config.json> [--image] | uninstall | configure <agent-config.json> [--image] | unseal | reset");
+            Console.Error.WriteLine("Commands: status | inventory | updates | version | install <agent-config.json> [--image] | uninstall | configure <agent-config.json> [--image] | unseal | reset");
             return 87;
     }
 }

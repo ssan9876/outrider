@@ -5,6 +5,7 @@ public static class Installation
 {
     private const string UnitFile = "/etc/systemd/system/" + Platform.Unit;
     private const string Link = "/usr/local/bin/outrider-agent";
+    private const string NeedRestartFolder = "/etc/needrestart/conf.d", NeedRestartFile = NeedRestartFolder + "/outrider-agent.conf";
     private static readonly string Root = Path.GetDirectoryName(Path.GetDirectoryName(Platform.Program))!;
 
     public static int Install(AgentStore store, string config, bool image)
@@ -38,10 +39,21 @@ public static class Installation
         Platform.Systemctl("restart", Platform.Unit);
     }
 
+    /// <summary>
+    /// needrestart restarts services after updates. For the agent this would cut off the very job that installs them, so it is left out.
+    /// The agent itself takes new libraries into use at its next start.
+    /// </summary>
+    public static void StayDuringUpdates()
+    {
+        const string text = "# Written by the Outrider agent, which would otherwise be stopped while it installs updates.\n$nrconf{override_rc}{qr(^outrider-agent\\.service$)} = 0;\n";
+        if (Directory.Exists(NeedRestartFolder) && !File.Exists(NeedRestartFile)) File.WriteAllText(NeedRestartFile, text);
+    }
+
     public static void Uninstall(AgentStore store)
     {
         Platform.Run("systemctl", "disable", "--now", "--quiet", Platform.Unit);
         File.Delete(UnitFile);
+        if (Directory.Exists(NeedRestartFolder)) File.Delete(NeedRestartFile);
         Platform.Systemctl("daemon-reload");
         store.RemoveAll();
         if (File.ResolveLinkTarget(Link, false)?.FullName == Platform.Program) File.Delete(Link);

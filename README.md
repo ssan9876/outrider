@@ -7,10 +7,10 @@ Inspired by Tanium's way of working. It is an independent project, not affiliate
 > **In development, for test labs only.** The server can run code as SYSTEM or root on every device it manages. The agent is
 > not code-signed, and there has been no independent security review.
 
-Built so far (phases 1 to 8 and the first part of 9 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
-imaging tools, Active Directory, live questions, actions, device groups, software deployment, Windows patching, a self-service portal, sign-in with
+Built so far (phases 1 to 8 and 9 of [PLAN.md](PLAN.md)): enrollment, inventory, dashboard, users and roles, audit log, install packages for
+imaging tools, Active Directory, live questions, actions, device groups, software deployment, patching, a self-service portal, sign-in with
 an authenticator app, second approval, alerts, reports, agent updates and backups.
-Linux devices have enrollment, inventory, questions, actions and agent updates. Software, patching and the portal are for Windows only so far.
+Linux devices have all of this except the portal, which is for Windows only.
 
 `beacon` is the project's internal codename. Services, folders, settings and source code use it.
 
@@ -86,6 +86,8 @@ sudo sh outrider-agent/install.sh
 For an image, run `install.sh --image` and empty `/etc/machine-id` before capturing. `sudo outrider-agent status` shows the state,
 `journalctl -u outrider-agent` the messages, and `sudo outrider-agent uninstall` removes the agent.
 
+`sudo outrider-agent updates` lists missing updates.
+
 It needs systemd, OpenSSL and glibc on x64 or Arm64. Alpine does not work. The device's key is in a file that only root can read. Containers are
 recognized by `/etc/machine-id`, because they would otherwise share the hardware ID of their host. Give each clone its own.
 
@@ -114,14 +116,20 @@ Results are kept for 180 days, which you can change in **Settings**. The audit l
 - Commands run as SYSTEM without a window. Users are not asked first, and Outrider reports a needed restart but never restarts a PC.
   Programs that users installed only for themselves are not detected.
 
-Agents need version 0.5 or later; older ones wait until they are updated. Only administrators change the library, operators deploy from it.
+### Software on Linux
+- A library entry is for one system. For Linux it is a deb, rpm, script, program or an archive (`.tar.gz`, `.tgz`, `.tar`, `.zip`). It can also be a command
+  without a file, such as `apt-get install -y nginx`, which uses the sources that are set up on the device.
+- Commands run as root in bash. Installed software is recognized by its package name, a path or a shell script.
+- Company Apps does not exist on Linux, so these entries cannot be offered there.
+
+Agents need version 0.5 or later, on Linux 0.10; older ones wait until they are updated. Only administrators change the library, operators deploy from it.
 Installers are stored in `packages` in the server's data folder, so plan disk space and backup size for them. To protect the network, set
 `DownloadMegabitsPerSecond` (all downloads together, no limit by default) or `SimultaneousDownloads` (25) in the `Beacon` section of
 `settings.json` in the data folder and restart the server.
 
 ## Patching
-Outrider decides which Windows updates are installed, on which devices and when. The devices download them from Microsoft, or from the
-company's update server (WSUS) if policy names one, so they need access to one of the two.
+Outrider decides which updates are installed, on which devices and when. Windows devices download them from Microsoft, or from the
+company's update server (WSUS) if policy names one. Linux devices use the package sources that are set up on them.
 
 - **Updates** lists what devices are missing. They look every six hours; **Check for updates** asks them to look now.
 - **Rings** are ordered groups of devices, each with its own weekly maintenance window, restart rule and limits. A device belongs to the
@@ -130,13 +138,25 @@ company's update server (WSUS) if policy names one, so they need access to one o
   by itself, or take over updates from the ring before after some days, if they worked there and failed nowhere.
 - Installations and restarts begin only inside the window; one that has begun may finish later. **Install now** opens a window by hand.
   Devices that keep missing their window can be updated outside it, without a forced restart.
-- A ring normally turns off Windows' own automatic updates on its devices, because Windows would otherwise install unapproved updates too.
+- A ring normally turns off the system's own automatic updates on its devices, because these would otherwise install unapproved updates too.
   The earlier setting returns when a device leaves the ring, the agent is removed, or the server is silent for 30 days. Group Policy can
   overwrite this setting, so do not set the same policy there.
 - Devices with a Configuration Manager client are skipped. Drivers and malware definitions are not handled.
 
 Think twice before adding servers to a ring that always restarts devices: domain controllers and hypervisors restart like any other PC.
-Agents need version 0.6 or later.
+Agents need version 0.6 or later, on Linux 0.10.
+
+### Patching on Linux
+- It works with apt (Debian, Ubuntu) and dnf (Red Hat Enterprise Linux 8 and later, its relatives, Fedora). Others, such as SUSE and Arch, report that they are not supported.
+- **A ring that covers all devices also covers Linux devices.** When a ring holds both systems, each window starts one run for each.
+- One entry in the list is one source package with one version, for example "openssl 3.0.13-0ubuntu3.5 (Ubuntu 24.04)", and covers all packages built
+  from it. The approved version is installed, never a newer one. When the distribution replaces a version, the new one needs its own approval.
+- Distributions publish updates almost daily, so a ring can approve all other Linux updates by itself in addition to security updates. CentOS Stream
+  publishes no security notices, so there everything counts as "Other".
+- Packages on hold stay as they are. Nothing is removed to make an update fit, changed settings files are kept, and after a successful run old kernels that
+  apt calls unneeded are removed.
+- An update that fails is tried again on its own, so that it does not hold up the others.
+- The ring turns off `unattended-upgrades` and `dnf-automatic`. Snap packages update themselves and are not covered.
 
 ## Self-service portal
 People install apps that you offer them, without administrator rights.

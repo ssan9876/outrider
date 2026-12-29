@@ -1,6 +1,6 @@
 import { useContext, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ago, api, bytes, useApi, when, type DeviceUpdates, type PatchRing, type RestartMode, type Role, type Target, type UpdateDevice, type UpdateList, type WindowsUpdate } from "./api";
+import { ago, api, bytes, useApi, when, type DeviceUpdates, type PatchRing, type RestartMode, type Role, type Target, type UpdateDevice, type SystemUpdate, type UpdateList } from "./api";
 import { JobTable } from "./Jobs";
 import { devices, PreviewNote, TargetPicker, usePreview } from "./Targets";
 import { Dialog, ErrorNote, Field, Form, Limited, PageHead, Pager } from "./ui";
@@ -25,7 +25,7 @@ export function PatchingPage({ role }: { role: Role }) {
   const [scanning, setScanning] = useState(false);
   const admin = role === "Administrator", operator = role !== "Viewer", limited = useContext(Limited);
   return <>
-    <PageHead title="Patching" note="Decide which Windows updates are installed, on which devices and when. Devices download them from Microsoft or from your own update server.">
+    <PageHead title="Patching" note="Decide which Windows and Linux updates are installed, on which devices and when. Devices download them from Microsoft, their Linux package sources or your own update server.">
       {operator && <button onClick={() => setScanning(true)}>Check for updates</button>}
       {admin && tab === "rings" && <button className="primary" onClick={() => setEditing("new")}>New ring</button>}</PageHead>
     <div className="tabs" role="tablist">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setParams({ tab: key }, { replace: true })}>{label}</button>)}</div>
@@ -46,14 +46,15 @@ export function PatchingPage({ role }: { role: Role }) {
 
 function Updates({ rings, operator, changed }: { rings: PatchRing[]; operator: boolean; changed: () => void }) {
   const [show, setShow] = useState("missing");
+  const [platform, setPlatform] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [picked, setPicked] = useState<string[]>([]);
   const [ring, setRing] = useState("");
-  const [shown, setShown] = useState<WindowsUpdate>();
+  const [shown, setShown] = useState<SystemUpdate>();
   const [declining, setDeclining] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const { data, error, reload } = useApi<UpdateList>(`/patching/updates?${new URLSearchParams({ show, search, page: String(page) })}`, 15);
+  const { data, error, reload } = useApi<UpdateList>(`/patching/updates?${new URLSearchParams({ show, search, page: String(page), ...(platform && { platform }) })}`, 15);
   const chosen = data?.items.filter(u => picked.includes(u.id)).map(u => u.id) ?? [];
   const target = rings.find(r => r.id === ring) ?? rings[0];
   const reset = () => { setPage(1); setPicked([]); };
@@ -61,8 +62,9 @@ function Updates({ rings, operator, changed }: { rings: PatchRing[]; operator: b
   const approve = (approved: boolean) => act("/patching/approvals", { updateIds: chosen, ringId: target.id, approved });
   const all = data?.items.length ? chosen.length === data.items.length : false;
   return <>
-    <div className="filters"><input type="search" aria-label="Find updates" placeholder="Find by title or KB number" value={search} onChange={e => { setSearch(e.target.value); reset(); }} />
+    <div className="filters"><input type="search" aria-label="Find updates" placeholder="Find by title, KB or notice" value={search} onChange={e => { setSearch(e.target.value); reset(); }} />
       <select aria-label="Show" value={show} onChange={e => { setShow(e.target.value); reset(); }}><option value="missing">Missing somewhere</option><option value="all">All</option><option value="declined">Declined</option></select>
+      <select aria-label="System" value={platform} onChange={e => { setPlatform(e.target.value); reset(); }}><option value="">Every system</option><option>Windows</option><option>Linux</option></select>
       {operator && (show === "declined" ? <button disabled={!chosen.length} onClick={() => act("/patching/declines", { updateIds: chosen, declined: false })}>Restore</button> : <>
         {target && <><select aria-label="Ring" value={target.id} onChange={e => setRing(e.target.value)}>{rings.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
           <button className="primary" disabled={!chosen.length} onClick={() => approve(true)}>Approve for ring</button><button disabled={!chosen.length} onClick={() => approve(false)}>Remove approval</button></>}
@@ -73,7 +75,7 @@ function Updates({ rings, operator, changed }: { rings: PatchRing[]; operator: b
         <th>Update</th><th>Type</th><th>Released</th><th>Devices</th><th>Approved for</th></tr></thead>
         <tbody>{data.items.map(u => <tr key={u.id}>
           {operator && <td className="tick"><input type="checkbox" aria-label={`Select ${u.title}`} checked={picked.includes(u.id)} onChange={e => setPicked(e.target.checked ? [...picked, u.id] : picked.filter(x => x !== u.id))} /></td>}
-          <td className="wrap">{u.title}{u.optional && <span className="tag warn" title="Windows does not offer this by itself. Previews are of this kind.">Optional</span>}</td>
+          <td className="wrap">{u.title}{u.optional && <span className="tag warn" title="Windows does not offer this by itself. Previews are of this kind.">Optional</span>}{u.platform === "Linux" && u.kb && <><br /><span className="muted">{u.kb}</span></>}</td>
           <td>{categories[u.category] ?? u.category}{u.severity && <><br /><span className="muted">{u.severity}</span></>}</td><td title={when(u.releasedAt)}>{u.releasedAt && new Date(u.releasedAt).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" })}</td>
           <td><button className="quiet" onClick={() => setShown(u)}>{[u.missing && `${u.missing.toLocaleString()} missing`, u.failed && `${u.failed.toLocaleString()} failed`, u.restart && `${u.restart.toLocaleString()} to restart`, u.installed && `${u.installed.toLocaleString()} installed`].filter(Boolean).join(", ") || "None"}</button></td>
           <td>{rings.filter(r => u.approvals.some(a => a.ringId === r.id)).map(r => { const a = u.approvals.find(x => x.ringId === r.id)!; return <span className="tag" key={r.id} title={`${when(a.at)} by ${a.by}`}>{r.name}</span>; })}
@@ -85,16 +87,21 @@ function Updates({ rings, operator, changed }: { rings: PatchRing[]; operator: b
   </>;
 }
 
-function UpdateDialog({ update, rings, close }: { update: WindowsUpdate; rings: PatchRing[]; close: () => void }) {
+function UpdateDialog({ update, rings, close }: { update: SystemUpdate; rings: PatchRing[]; close: () => void }) {
   const { data, error } = useApi<UpdateDevice[]>(`/patching/updates/${update.id}/devices`);
   return <Dialog wide title={update.title} close={close}><ErrorNote message={error} />
-    <p className="muted">{update.sizeBytes > 0 && `Up to ${bytes(update.sizeBytes)}; Windows usually downloads much less. `}First seen {ago(update.firstSeenAt).toLowerCase()}.
-      {update.kb && <> <a href={`https://support.microsoft.com/help/${update.kb.slice(2)}`} target="_blank" rel="noreferrer">About {update.kb}</a></>}</p>
+    <p className="muted">{update.sizeBytes > 0 && (update.platform === "Linux" ? `${bytes(update.sizeBytes)} on the device that reported it first. ` : `Up to ${bytes(update.sizeBytes)}; Windows usually downloads much less. `)}First seen {ago(update.firstSeenAt).toLowerCase()}.
+      {update.kb && update.platform === "Linux" && ` Notice: ${update.kb}.`}
+      {update.kb && update.platform === "Windows" && <> <a href={`https://support.microsoft.com/help/${update.kb.slice(2)}`} target="_blank" rel="noreferrer">About {update.kb}</a></>}</p>
     {data && (data.length === 0 ? <p className="muted">No active device is missing it.</p> : <div className="table-wrap tall"><table><thead><tr><th>Device</th><th>Ring</th><th>State</th></tr></thead>
       <tbody>{data.map(d => <tr key={d.deviceId}><td><Link to={`/devices/${d.deviceId}`}>{d.hostname}</Link></td><td>{rings.find(r => r.id === d.ringId)?.name ?? <span className="muted">None</span>}</td>
         <td className="wrap"><State state={d.state} failed={!!d.error} />{d.error && <div className="muted">{d.error}</div>}</td></tr>)}</tbody></table></div>)}
     <div className="form-actions"><button onClick={close}>Close</button></div></Dialog>;
 }
+
+interface Started { id: string; jobs: number }
+/** Windows and Linux devices get a run each, so the history shows both. */
+const shown = (started: Started) => started.jobs > 1 ? "/patching?tab=history" : `/patch-runs/${started.id}`;
 
 function ScanDialog({ close }: { close: () => void }) {
   const [target, setTarget] = useState<Target>();
@@ -102,7 +109,7 @@ function ScanDialog({ close }: { close: () => void }) {
   const navigate = useNavigate();
   const count = preview.data?.count ?? 0;
   return <Dialog wide title="Check for updates" close={close}><p>Devices look for updates every six hours. This asks them to look now. It installs nothing.</p>
-    <Form label={count ? `Check ${devices(count)}` : "Check"} cancel={close} disabled={!count} submit={async () => navigate(`/patch-runs/${(await api<{ id: string }>("/patching/scan", "POST", { target, expectedDevices: count })).id}`)}>
+    <Form label={count ? `Check ${devices(count)}` : "Check"} cancel={close} disabled={!count} submit={async () => navigate(shown(await api<Started>("/patching/scan", "POST", { target, expectedDevices: count })))}>
       <TargetPicker groups change={setTarget} /><PreviewNote preview={preview} needs="patches" /></Form></Dialog>;
 }
 
@@ -123,25 +130,26 @@ function Rings({ rings, admin, operator, edit, changed }: { rings: PatchRing[]; 
         <div className="actions">{operator && <button disabled={!r.due} onClick={() => setRunning(r)}>Install now</button>}
           {admin && <>{rings.length > 1 && <><button aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => move(r, true)}>↑</button><button aria-label={`Move ${r.name} down`} disabled={i === rings.length - 1} onClick={() => move(r, false)}>↓</button></>}
             <button onClick={() => edit(r)}>Edit</button><button onClick={() => setDeleting(r)}>Delete</button></>}</div></div>
-      <div className="counts small"><div><strong>{r.devices.toLocaleString()}</strong>Devices</div><div><strong>{r.missing.toLocaleString()}</strong>Missing approved updates</div>
+      <div className="counts small"><div><strong>{r.devices.toLocaleString()}</strong>Devices{r.linux > 0 && `, ${r.linux.toLocaleString()} with Linux`}</div><div><strong>{r.missing.toLocaleString()}</strong>Missing approved updates</div>
         <div><strong>{r.failed.toLocaleString()}</strong>With failures</div><div><strong>{r.restartPending.toLocaleString()}</strong>Waiting for a restart</div></div>
       <ul className="plain"><li>{r.days.length === 7 ? "Every day" : week.filter(d => r.days.includes(d)).map(d => dayNames[d]).join(", ")} at {clock(r.startMinute)} for {hours(r.durationMinutes / 60)} ({r.timeZone}).{" "}
         {r.windowEnds ? <strong>Open now until {when(r.windowEnds)}.</strong> : r.nextWindow && <>Next: {when(r.nextWindow)}, your time.</>}</li>
         <li>{restartText[r.restart]}{r.restart !== "Never" && `, inside the window${r.restart === "Always" ? `, after a warning of ${r.noticeMinutes} minutes to signed-in people` : ""}`}.</li>
         {r.autoApprove && <li>New security and critical updates are approved without asking.</li>}
+        {r.autoApproveLinux && <li>All other new Linux updates are approved without asking.</li>}
         {r.promoteAfterDays && i > 0 && <li>Takes over updates from {rings[i - 1].name} after {r.promoteAfterDays} {r.promoteAfterDays === 1 ? "day" : "days"} if they worked there and failed nowhere.</li>}
         {r.catchUpDays && <li>Devices still missing an update {r.catchUpDays} {r.catchUpDays === 1 ? "day" : "days"} after approval get it outside the window, without a forced restart.</li>}
-        <li>{r.turnOffAutomatic ? "Windows' own automatic updates are off on these devices." : "Windows may also install updates by itself on these devices."}</li></ul>
+        <li>{r.turnOffAutomatic ? "The system's own automatic updates are off on these devices." : "The system may also install updates by itself on these devices."}</li></ul>
       {r.otherManager > 0 && <p className="notice">{devices(r.otherManager)} {r.otherManager === 1 ? "is" : "are"} managed by another product, such as Configuration Manager, and {r.otherManager === 1 ? "is" : "are"} left alone.</p>}
-      {r.outdated > 0 && <p className="notice">{devices(r.outdated)} {r.outdated === 1 ? "has" : "have"} an agent older than 0.6, which cannot install updates. Update the agent there first.</p>}</section>)}
+      {r.outdated > 0 && <p className="notice">{devices(r.outdated)} {r.outdated === 1 ? "has" : "have"} an agent older than 0.6 (0.10 on Linux), which cannot install updates. Update the agent there first.</p>}</section>)}
     {running && <Dialog title={`Install on ${devices(running.due)} now?`} close={() => setRunning(undefined)}>
       <p>These devices of <strong>{running.name}</strong> download and install the updates approved for the ring, without waiting for the maintenance window.</p>
       <p>{running.restart === "Never" ? "They are not restarted, so some updates take effect only when someone restarts them."
         : running.restart === "Always" ? <strong>They restart when needed, {running.noticeMinutes} minutes after a warning to anyone signed in. Servers restart too.</strong> : "They restart if needed, but only while nobody is signed in."}</p>
       <Form label={`Install on ${devices(running.due)}`} cancel={() => { setRunning(undefined); changed(); }} submit={async f =>
-        navigate(`/patch-runs/${(await api<{ id: string }>(`/patching/rings/${running.id}/run`, "POST", { hours: Number(f.get("hours")), expectedDevices: running.due })).id}`)}>
+        navigate(shown(await api<Started>(`/patching/rings/${running.id}/run`, "POST", { hours: Number(f.get("hours")), expectedDevices: running.due })))}>
         <Field label="Allowed time" hint="No installation or restart begins after this."><select name="hours" defaultValue={4}>{[1, 2, 4, 8, 24].map(h => <option key={h} value={h}>{hours(h)}</option>)}</select></Field></Form></Dialog>}
-    {deleting && <Dialog title={`Delete ${deleting.name}?`} close={() => setDeleting(undefined)}><p>Its approvals are removed and its devices move to the next ring they match. Devices without a ring get their earlier Windows Update setting back at the next check-in. Installations already started will finish.</p>
+    {deleting && <Dialog title={`Delete ${deleting.name}?`} close={() => setDeleting(undefined)}><p>Its approvals are removed and its devices move to the next ring they match. Devices without a ring get their earlier setting for automatic updates back at the next check-in. Installations already started will finish.</p>
       <Form label="Delete ring" cancel={() => setDeleting(undefined)} submit={async () => { await api(`/patching/rings/${deleting.id}`, "DELETE"); setDeleting(undefined); changed(); }}>{null}</Form></Dialog>}
   </>;
 }
@@ -159,7 +167,7 @@ function RingDialog({ ring, first, close, done }: { ring?: PatchRing; first: boo
       const [h, m] = String(f.get("start")).split(":").map(Number);
       await api(ring ? `/patching/rings/${ring.id}` : "/patching/rings", ring ? "PUT" : "POST", {
         name: f.get("name"), enabled: f.has("enabled"), target, days, startMinute: h * 60 + m, durationMinutes: number("hours")! * 60, timeZone: f.get("zone"), restart, noticeMinutes: number("notice") ?? 15,
-        turnOffAutomatic: f.has("off"), autoApprove: f.has("auto"), promoteAfterDays: number("promote"), catchUpDays: number("catchUp"), maxConcurrent: number("maxConcurrent"), stopAfterFailures: number("stopAfterFailures"),
+        turnOffAutomatic: f.has("off"), autoApprove: f.has("auto"), autoApproveLinux: f.has("autoLinux"), promoteAfterDays: number("promote"), catchUpDays: number("catchUp"), maxConcurrent: number("maxConcurrent"), stopAfterFailures: number("stopAfterFailures"),
       });
       done();
     }}>
@@ -177,10 +185,12 @@ function RingDialog({ ring, first, close, done }: { ring?: PatchRing; first: boo
         <input name="catchUp" type="number" min={1} max={90} defaultValue={ring?.catchUpDays ?? (ring ? undefined : 7)} /></Field>
       <h2>Approval</h2>
       <label className="check"><input type="checkbox" name="auto" defaultChecked={ring?.autoApprove} />Approve new security and critical updates without asking</label>
+      <label className="check"><input type="checkbox" name="autoLinux" defaultChecked={ring?.autoApproveLinux} />Approve all other new Linux updates without asking</label>
+      <p className="muted">Linux distributions publish updates almost daily, often dozens at once. Approving them by hand is a lot of work.</p>
       {!first && <Field label="Take over updates from the ring before (days)" hint="Approves an update here this many days after the ring before, if it worked there and failed nowhere. Leave empty to approve by hand."><input name="promote" type="number" min={1} max={90} defaultValue={ring?.promoteAfterDays} /></Field>}
       <h2>Control</h2>
-      <label className="check"><input type="checkbox" name="off" defaultChecked={ring?.turnOffAutomatic ?? true} />Turn off Windows' own automatic updates on these devices</label>
-      <p className="muted">Otherwise Windows also installs updates that are not approved. The earlier setting returns when a device leaves the ring, the agent is removed, or the server is silent for 30 days. Malware definitions are not affected.</p>
+      <label className="check"><input type="checkbox" name="off" defaultChecked={ring?.turnOffAutomatic ?? true} />Turn off the system's own automatic updates on these devices</label>
+      <p className="muted">Otherwise Windows, unattended-upgrades or dnf-automatic also install updates that are not approved. The earlier setting returns when a device leaves the ring, the agent is removed, or the server is silent for 30 days. Malware definitions and Snap packages are not affected.</p>
       <div className="pair"><Field label="Devices at the same time" hint="Leave empty for no limit"><input name="maxConcurrent" type="number" min={1} max={10000} defaultValue={ring ? ring.maxConcurrent : 100} /></Field>
         <Field label="Stop after this many failed devices" hint="Leave empty to continue regardless"><input name="stopAfterFailures" type="number" min={1} max={10000} defaultValue={ring?.stopAfterFailures} /></Field></div>
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={ring?.enabled ?? true} />Active</label>
@@ -193,10 +203,10 @@ export function DevicePatches({ id }: { id: string }) {
   if (!data) return <ErrorNote message={error} />;
   return <><ErrorNote message={error} />
     {data.patchManager && <p className="notice">{data.patchManager} manages updates on this device, so Outrider leaves them alone.</p>}
-    {data.patchError && <p className="notice">The last scan failed: {data.patchError}</p>}
+    {data.patchError && <p className="notice">The last scan had a problem. {data.patchError}</p>}
     {data.restartPending && <p className="notice">This device needs a restart to finish installing updates.</p>}
     <p className="muted">{data.patchScanAt ? `Last scan ${ago(data.patchScanAt).toLowerCase()}` : "Not scanned yet"}. {data.ring ? `Ring: ${data.ring}.` : "Not in a ring."}
-      {data.updateServer && ` Uses the update server ${data.updateServer}.`}{data.manageUpdates && " Windows' own automatic updates are turned off."}</p>
+      {data.updateServer && ` Uses the update server ${data.updateServer}.`}{data.manageUpdates && " The system's own automatic updates are turned off."}</p>
     {data.patchScanAt && (data.updates.length === 0 ? <section className="panel empty"><p>No updates are missing.</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Update</th><th>Type</th><th>State</th></tr></thead><tbody>{data.updates.map(u => <tr key={u.id}><td className="wrap">{u.title}</td><td>{categories[u.category] ?? u.category}</td>
         <td className="wrap"><State state={u.state} failed={!!u.error} />{u.state === "Missing" && <span className="muted">{u.declined ? "Declined" : u.approved ? "Approved" : "Not approved"}</span>}{u.error && <div className="muted">{u.error}</div>}</td></tr>)}</tbody></table></div>)}</>;

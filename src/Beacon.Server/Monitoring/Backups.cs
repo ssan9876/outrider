@@ -31,7 +31,9 @@ public sealed class Backups(ServerOptions options)
         try
         {
             CreatePrivate(Folder);
-            var path = Path.Combine(Folder, $"{Prefix}{DateTime.Now:yyyyMMdd-HHmmss}{Suffix}");
+            string path;
+            // Someone who clicks twice gets two backups, not an error about the name.
+            while (File.Exists(path = Path.Combine(Folder, $"{Prefix}{DateTime.Now:yyyyMMdd-HHmmss}{Suffix}"))) await Task.Delay(200, cancel);
             var work = Path.Combine(Folder, $"work-{Guid.NewGuid():N}");
             CreatePrivate(work);
             try

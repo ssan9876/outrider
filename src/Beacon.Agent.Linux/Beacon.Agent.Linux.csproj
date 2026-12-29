@@ -12,7 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Everything that is the same on Windows. -->
-    <Compile Include="../Beacon.Agent/AgentStore.cs;../Beacon.Agent/AgentWorker.cs;../Beacon.Agent/Commands.cs;../Beacon.Agent/Downloader.cs;../Beacon.Agent/ImageSeal.cs;../Beacon.Agent/JobRunner.cs;../Beacon.Agent/ScriptRunner.cs;../Beacon.Agent/SelfUpdater.cs;../Beacon.Agent/ServerClient.cs;../Beacon.Agent/UpdateWatch.cs" LinkBase="Shared" />
+    <Compile Include="../Beacon.Agent/AgentStore.cs;../Beacon.Agent/AgentWorker.cs;../Beacon.Agent/Commands.cs;../Beacon.Agent/Downloader.cs;../Beacon.Agent/ImageSeal.cs;../Beacon.Agent/JobRunner.cs;../Beacon.Agent/ScriptRunner.cs;../Beacon.Agent/SelfUpdater.cs;../Beacon.Agent/ServerClient.cs;../Beacon.Agent/SoftwareInstaller.cs;../Beacon.Agent/UpdateSchedule.cs;../Beacon.Agent/UpdateWatch.cs" LinkBase="Shared" />
     <EmbeddedResource Include="outrider-agent.service" LogicalName="outrider-agent.service" />
     <ProjectReference Include="../Beacon.Contracts/Beacon.Contracts.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.16" />

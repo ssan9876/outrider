@@ -1,6 +1,6 @@
 # Tanium-style endpoint management: build plan
 
-Status 2026-12-27: phases 1 to 8 and the first part of phase 9 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
+Status 2026-12-28: phases 1 to 9 are built. The product is called **Outrider**; `beacon` stays as the internal codename.
 
 - **Phases 1 and 2** were tested with the server on Ubuntu 24.04 and Windows Server 2025 (0.1.0 only), and the x64 agent on Windows Server 2025:
   install, upgrade, repeat install, certificate renewal, uninstall, two clones of one image, a sysprepped image, and merging a re-imaged PC.
@@ -33,6 +33,10 @@ Status 2026-12-27: phases 1 to 8 and the first part of phase 9 are built. The pr
   and Debian 13 and Rocky 9 containers (x64) with every built-in Linux question and action, updates, rollback, image mode and removal; and Windows Server 2025 with the
   update from 0.8.0, rollback, scripts, software and one Windows update. **Not tested yet:** SELinux in enforcing mode, other distributions, and a real or
   virtual Linux machine with its own firmware.
+- **Phase 9, second part** (0.10.0: software and updates on Linux) was tested so far only in the lab with the Arm64 agent on Ubuntu 24.04: a deb installed, recognized
+  and removed from the console; 14 updates in 53 packages, including systemd, installed through a ring without stopping the agent; a package on hold, a package that fails, a
+  package source that is down, a pending restart, and the return of the automatic updates. The version comparison is checked against `dpkg`. **Not tested yet:** dnf on a real
+  system (its output is covered by automated tests only), kernel updates and the restart, needrestart, and the changed Windows agent on a real PC.
 
 ## 1. Decisions
 
@@ -158,7 +162,7 @@ The server can run code as SYSTEM on every device, so these ship with the featur
 | 6 | **Patching** | A test ring is patched in its maintenance window, then promoted to the next ring |
 | 7 | **Self-service portal** | A user signs in and installs an approved app without admin rights |
 | 8 | **Hardening:** MFA, alerts, reports, agent self-update, backup/restore, upgrades, security review | Simulated 1,000-agent load test passes |
-| 9 | **Linux agent.** First part: enrollment, inventory, questions, actions, install packages, agent updates. Later: software deployment, system updates | A Linux machine enrolls from a package and answers questions; a PowerShell script can never reach it |
+| 9 | **Linux agent.** Enrollment, inventory, questions, actions, install packages, agent updates, software deployment, system updates | A Linux machine enrolls from a package and answers questions; a PowerShell script can never reach it |
 
 ## 8. Risks
 

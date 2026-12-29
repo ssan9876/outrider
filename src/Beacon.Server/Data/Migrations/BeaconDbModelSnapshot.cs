@@ -756,6 +756,9 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<bool>("AutoApprove")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("AutoApproveLinux")
+                        .HasColumnType("boolean");
+
                     b.Property<int?>("CatchUpDays")
                         .HasColumnType("integer");
 
@@ -924,7 +927,7 @@ namespace Beacon.Server.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Kind", "Name")
+                    b.HasIndex("Kind", "Platform", "Name")
                         .IsUnique();
 
                     b.ToTable("Scripts");
@@ -1031,6 +1034,12 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<bool>("Offered")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Windows");
+
                     b.Property<string>("Sha256")
                         .HasColumnType("text");
 
@@ -1057,10 +1066,55 @@ namespace Beacon.Server.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name", "Version")
+                    b.HasIndex("Platform", "Name", "Version")
                         .IsUnique();
 
                     b.ToTable("Packages");
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.SystemUpdate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Declined")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kb")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Optional")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Windows");
+
+                    b.Property<DateTimeOffset?>("ReleasedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Severity")
+                        .HasColumnType("text");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Updates");
                 });
 
             modelBuilder.Entity("Beacon.Server.Data.User", b =>
@@ -1136,45 +1190,6 @@ namespace Beacon.Server.Data.Migrations
                     b.ToTable("Users");
                 });
 
-            modelBuilder.Entity("Beacon.Server.Data.WindowsUpdate", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<bool>("Declined")
-                        .HasColumnType("boolean");
-
-                    b.Property<DateTimeOffset>("FirstSeenAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Kb")
-                        .HasColumnType("text");
-
-                    b.Property<bool>("Optional")
-                        .HasColumnType("boolean");
-
-                    b.Property<DateTimeOffset?>("ReleasedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Severity")
-                        .HasColumnType("text");
-
-                    b.Property<long>("SizeBytes")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("Updates");
-                });
-
             modelBuilder.Entity("Beacon.Server.Data.DevicePatch", b =>
                 {
                     b.HasOne("Beacon.Server.Data.Device", null)
@@ -1183,7 +1198,7 @@ namespace Beacon.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("Beacon.Server.Data.WindowsUpdate", null)
+                    b.HasOne("Beacon.Server.Data.SystemUpdate", null)
                         .WithMany()
                         .HasForeignKey("UpdateId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -1216,7 +1231,7 @@ namespace Beacon.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("Beacon.Server.Data.WindowsUpdate", null)
+                    b.HasOne("Beacon.Server.Data.SystemUpdate", null)
                         .WithMany()
                         .HasForeignKey("UpdateId")
                         .OnDelete(DeleteBehavior.Cascade)

@@ -7,7 +7,7 @@ namespace Beacon.Contracts;
 public enum RestartMode { Never, WhenSignedOut, Always }
 
 /// <summary>Travels as signed text inside a <see cref="JobOrder"/>. The updates themselves come from Microsoft or the company's update server.</summary>
-/// <param name="Updates">Windows Update's own IDs. The device installs those it is missing. Empty means: only look for updates, and restart if allowed.</param>
+/// <param name="Updates">Windows Update's own IDs, or on Linux IDs made from system, source package and version. The device installs those it is missing. Empty means: only look for updates, and restart if allowed.</param>
 /// <param name="NoticeMinutes">How long signed-in people are warned before a restart.</param>
 /// <param name="Until">No installation and no restart begins after this.</param>
 public sealed record PatchOrder(List<Guid> Updates, RestartMode Restart, int NoticeMinutes, DateTimeOffset Until)
@@ -30,7 +30,8 @@ public static class UpdateCategories
 
 /// <summary>What a device is missing. Malware definitions are left out: they change several times a day and Windows keeps them current itself.</summary>
 /// <param name="Manager">Another product that already controls updates on this PC.</param>
+/// <param name="Warning">The list is good, but may lack something, for example because one of several package sources did not answer.</param>
 /// <param name="UpdateServer">Set when policy sends this PC to a company update server (WSUS).</param>
-public sealed record PatchReport(List<UpdateInfo> Missing, bool RestartPending, string? Manager, string? UpdateServer, string? Error);
+public sealed record PatchReport(List<UpdateInfo> Missing, bool RestartPending, string? Manager, string? UpdateServer, string? Error, string? Warning = null);
 
 public sealed record PatchOutcome(Guid Id, bool Succeeded, string? Error, bool RestartNeeded);

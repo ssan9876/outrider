@@ -11,7 +11,7 @@ namespace Beacon.Server.Api;
 
 /// <param name="Sha256">Identifies a file uploaded before. Null when only a command runs.</param>
 public sealed record PackageRequest(string Name, string? Version, string? Description, string? FileName, string? Sha256, string InstallCommand, string? UninstallCommand,
-    Detection? Detection, List<int>? SuccessCodes, int TimeoutMinutes);
+    Detection? Detection, List<int>? SuccessCodes, int TimeoutMinutes, DevicePlatform Platform = DevicePlatform.Windows);
 /// <param name="ExpectedDevices">The number the person saw and confirmed; if the target has changed since then, nothing starts.</param>
 /// <param name="Ongoing">Also covers devices that match the target later, until the deployment ends.</param>
 public sealed record DeployRequest(Guid PackageId, bool Uninstall, TargetSpec Target, int ExpectedDevices, DateTimeOffset? StartsAt, int ExpiresMinutes,
@@ -42,7 +42,7 @@ public static class SoftwareApi
             .GroupBy(j => j.PackageId!.Value).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
         return Results.Ok((await db.Packages.AsNoTracking().OrderBy(p => p.Name.ToLower()).ThenBy(p => p.Version).ToListAsync()).Select(p => new
         {
-            p.Id, p.Name, p.Version, p.Description, p.FileName, p.FileSize, p.Sha256, canUninstall = p.UninstallCommand != null, p.SuccessCodes,
+            p.Id, p.Platform, p.Name, p.Version, p.Description, p.FileName, p.FileSize, p.Sha256, canUninstall = p.UninstallCommand != null, p.SuccessCodes,
             // A command can contain a license key.
             installCommand = operate ? p.InstallCommand : null, uninstallCommand = operate ? p.UninstallCommand : null,
             detection = operate && p.DetectionJson is not null ? JsonSerializer.Deserialize<Detection>(p.DetectionJson, JsonSerializerOptions.Web) : null,
@@ -64,6 +64,8 @@ public static class SoftwareApi
     private static async Task<IResult> Save(Guid? id, PackageRequest request, BeaconDb db, SoftwareFiles files, HttpContext http)
     {
         if (AgentApi.Clean(request.Name, 100) is not { } name) return AdminApi.Problem("Enter a name.");
+        if (!Enum.IsDefined(request.Platform)) return AdminApi.Problem("Unknown system.");
+        var linux = request.Platform == DevicePlatform.Linux;
         var version = AgentApi.Clean(request.Version, 50) ?? "";
         if (Command(request.InstallCommand) is not { } install) return AdminApi.Problem("Enter an install command on one line, up to 2,000 characters.");
         var uninstall = Command(request.UninstallCommand);
@@ -74,24 +76,28 @@ public static class SoftwareApi
         if ((request.Sha256 is null) != (request.FileName is null)) return AdminApi.Problem("Upload the file again.");
         if (request.Sha256 is not null && !files.Exists(request.Sha256)) return AdminApi.Problem("The uploaded file is no longer on the server. Upload it again.", 409);
         if (request.FileName is not null && !IsSafeName(request.FileName)) return AdminApi.Problem("Rename the file. Its name may be up to 150 characters and cannot contain \\ / : * ? \" < > | % & ^ or start or end with a space or dot.");
+        if (linux && request.FileName?.IndexOfAny(['$', '`', '\'']) >= 0) return AdminApi.Problem("Rename the file. Its name cannot contain $, ` or ', because these have a meaning in a shell command.");
         if (request.Detection is { } d)
         {
+            if (linux && d.Kind == DetectionKind.File && !d.Value.TrimStart().StartsWith('/')) return AdminApi.Problem("Enter the full path, starting with /.");
+            if (linux && d.Kind == DetectionKind.File && !string.IsNullOrWhiteSpace(d.MinimumVersion)) return AdminApi.Problem("Files on Linux carry no version. Check for the package or use a script instead.");
             if (!Enum.IsDefined(d.Kind) || string.IsNullOrWhiteSpace(d.Value) || d.Value.Length > 20_000 || (d.Kind != DetectionKind.Script && d.Value.Length > 300))
                 return AdminApi.Problem("Say what shows that the software is installed.");
             if (d.Kind == DetectionKind.Program && d.Value.Trim().Trim('*', '?', ' ').Length < 2) return AdminApi.Problem("The program name must contain at least two letters, or it would match everything.");
             if (!string.IsNullOrWhiteSpace(d.MinimumVersion) && Detection.Numbers(d.MinimumVersion) is not { Count: > 0 }) return AdminApi.Problem("The lowest version must start with a number, such as 25.01.");
         }
-        if (await db.Packages.AnyAsync(p => p.Id != id && p.Name.ToLower() == name.ToLower() && p.Version.ToLower() == version.ToLower())) return AdminApi.Problem("This name and version already exist.", 409);
+        if (await db.Packages.AnyAsync(p => p.Id != id && p.Platform == request.Platform && p.Name.ToLower() == name.ToLower() && p.Version.ToLower() == version.ToLower())) return AdminApi.Problem("This name and version already exist.", 409);
 
         var package = id is null ? null : await db.Packages.FindAsync(id);
         if (id is not null && package is null) return Results.NotFound();
-        if (package is null) db.Packages.Add(package = new SoftwarePackage { Name = name, InstallCommand = install });
+        if (package is null) db.Packages.Add(package = new SoftwarePackage { Platform = request.Platform, Name = name, InstallCommand = install });
+        if (package.Platform != request.Platform) return AdminApi.Problem("The system of a library entry cannot change. Add another one.", 409);
         (package.Name, package.Version, package.Description) = (name, version, AgentApi.Clean(request.Description, 300) ?? "");
         (package.FileName, package.Sha256, package.FileSize) = (request.FileName, request.Sha256, request.Sha256 is null ? 0 : files.Size(request.Sha256));
         (package.InstallCommand, package.UninstallCommand, package.SuccessCodes, package.TimeoutSeconds) = (install, uninstall, codes, request.TimeoutMinutes * 60);
         package.DetectionJson = request.Detection is not { } rule ? null : JsonSerializer.Serialize(rule with
         {
-            Value = rule.Kind == DetectionKind.Script ? rule.Value.Replace("\0", "").ReplaceLineEndings("\r\n") : AgentApi.Clean(rule.Value, 300)!,
+            Value = rule.Kind == DetectionKind.Script ? rule.Value.Replace("\0", "").ReplaceLineEndings(linux ? "\n" : "\r\n") : AgentApi.Clean(rule.Value, 300)!,
             MinimumVersion = rule.Kind == DetectionKind.Script ? null : AgentApi.Clean(rule.MinimumVersion, 50),
         }, JsonSerializerOptions.Web);
         (package.UpdatedAt, package.UpdatedBy) = (DateTimeOffset.UtcNow, http.Actor());
@@ -132,10 +138,10 @@ public static class SoftwareApi
         if (request.Ongoing && db.Limited) return AdminApi.Problem("Your account is limited to some groups, so it cannot include devices that match later.", 403);
         if (request.Ongoing && request.Target?.DeviceIds is not null) return AdminApi.Problem("Choose a group, rules or all devices to include devices that are added later.");
 
-        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target, DevicePlatform.Windows);
+        var (found, text, problem) = await Targeting.ResolveAsync(db, request.Target, package.Platform);
         if (problem is not null) return AdminApi.Problem(problem);
         var devices = (await found!.Select(d => new { d.Id, d.Hostname }).ToListAsync()).Select(d => (d.Id, d.Hostname)).ToList();
-        if (devices.Count == 0 && !request.Ongoing) return AdminApi.Problem("No active devices match.", 409);
+        if (devices.Count == 0 && !request.Ongoing) return AdminApi.Problem($"No active {package.Platform} devices match.", 409);
         if (devices.Count != request.ExpectedDevices)
             return AdminApi.Problem($"The selection now matches {devices.Count:N0} devices instead of {request.ExpectedDevices:N0}. Check it and confirm again.", 409);
 
@@ -154,13 +160,13 @@ public static class SoftwareApi
         var command = uninstall ? package.UninstallCommand : package.InstallCommand;
         if (command is null) return (null, "This software has no uninstall command.");
         // Removing software seldom needs the installer, but "msiexec /x file.msi" does.
-        var file = package.FileName is not null && (!uninstall || package.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+        var file = package.FileName is not null && (!uninstall || SoftwareOrder.IsArchive(package.FileName, package.Platform == DevicePlatform.Linux)
             || command.Contains(package.FileName, StringComparison.OrdinalIgnoreCase));
         if (file && !files.Exists(package.Sha256)) return (null, "The installer is missing on the server. Upload it again.");
         var now = DateTimeOffset.UtcNow;
         return (new Job
         {
-            Kind = JobKind.Deployment, Name = $"{(uninstall ? "Uninstall" : "Install")} {Title(package)}", Script = "", TimeoutSeconds = package.TimeoutSeconds, TargetText = target,
+            Kind = JobKind.Deployment, Platform = package.Platform, Name = $"{(uninstall ? "Uninstall" : "Install")} {Title(package)}", Script = "", TimeoutSeconds = package.TimeoutSeconds, TargetText = target,
             CreatedAt = now, CreatedBy = actor, SignerPem = "", ExpiresAt = DateTimeOffset.FromUnixTimeSeconds((starts ?? now).AddMinutes(expiresMinutes).ToUnixTimeSeconds()),
             StartsAt = starts, Retries = retries, RetryMinutes = retryMinutes, PackageId = package.Id,
             Software = new SoftwareOrder(package.Name, package.Version, uninstall, file ? package.FileName : null, file ? package.FileSize : 0, file ? package.Sha256 : null, command,

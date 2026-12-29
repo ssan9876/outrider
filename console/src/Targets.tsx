@@ -53,7 +53,7 @@ function DevicePicker({ chosen, change }: { chosen: Map<string, string>; change:
 }
 
 type Needs = "software" | "patches" | "portal";
-const tooOld = { portal: "0.7, which has no Company Apps. Update the agent there first.", software: "0.5, which cannot install software. It waits there until the agent is updated.", patches: "0.6, which cannot check for or install updates. Update the agent there first." };
+const tooOld = { portal: "0.7, which has no Company Apps. Update the agent there first.", software: "0.5 (0.10 on Linux), which cannot install software. It waits there until the agent is updated.", patches: "0.6 (0.10 on Linux), which cannot check for or install updates. Update the agent there first." };
 
 /** Counts the devices a target matches right now. The result belongs to exactly this target, or is undefined. */
 export function usePreview(target: Target | undefined, needs?: Needs, platform?: Platform) {

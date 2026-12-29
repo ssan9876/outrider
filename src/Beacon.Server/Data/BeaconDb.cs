@@ -17,7 +17,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<JobDevice> JobDevices => Set<JobDevice>();
     public DbSet<PatchRing> Rings => Set<PatchRing>();
-    public DbSet<WindowsUpdate> Updates => Set<WindowsUpdate>();
+    public DbSet<SystemUpdate> Updates => Set<SystemUpdate>();
     public DbSet<PatchApproval> Approvals => Set<PatchApproval>();
     public DbSet<DevicePatch> DevicePatches => Set<DevicePatch>();
     public DbSet<PortalRequest> PortalRequests => Set<PortalRequest>();
@@ -85,10 +85,14 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
         });
         b.Entity<SavedScript>(e =>
         {
-            e.HasIndex(x => new { x.Kind, x.Name }).IsUnique();
+            e.HasIndex(x => new { x.Kind, x.Platform, x.Name }).IsUnique();
             e.Property(x => x.Kind).HasConversion<string>();
         });
-        b.Entity<SoftwarePackage>().HasIndex(x => new { x.Name, x.Version }).IsUnique();
+        b.Entity<SoftwarePackage>(e =>
+        {
+            e.HasIndex(x => new { x.Platform, x.Name, x.Version }).IsUnique();
+            e.Property(x => x.Platform).HasConversion<string>().HasDefaultValue(DevicePlatform.Windows);
+        });
         b.Entity<Job>(e =>
         {
             e.Property(x => x.Kind).HasConversion<string>();
@@ -112,11 +116,12 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.Property(x => x.TargetJson).HasColumnType("jsonb");
             e.Property(x => x.Restart).HasConversion<string>();
         });
-        b.Entity<WindowsUpdate>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<SystemUpdate>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<SystemUpdate>().Property(x => x.Platform).HasConversion<string>().HasDefaultValue(DevicePlatform.Windows);
         b.Entity<PatchApproval>(e =>
         {
             e.HasKey(x => new { x.UpdateId, x.RingId });
-            e.HasOne<WindowsUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<SystemUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<PatchRing>().WithMany().HasForeignKey(x => x.RingId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<DevicePatch>(e =>
@@ -124,7 +129,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasKey(x => new { x.DeviceId, x.UpdateId });
             e.Property(x => x.State).HasConversion<string>();
             e.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne<WindowsUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<SystemUpdate>().WithMany().HasForeignKey(x => x.UpdateId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<PortalRequest>(e =>
         {

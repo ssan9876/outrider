@@ -62,7 +62,7 @@ public static class InventoryCollector
     }
 
     /// <summary>The kind of container, or null on a real or virtual machine.</summary>
-    private static string? Container() => Read("/run/systemd/container") is { Length: > 0 } kind ? kind
+    public static string? Container() => Read("/run/systemd/container") is { Length: > 0 } kind ? kind
         : File.Exists("/.dockerenv") ? "docker"
         : Read("/proc/1/environ")?.Split('\0').FirstOrDefault(v => v.StartsWith("container=", StringComparison.Ordinal))?["container=".Length..] is { Length: > 0 } name ? name : null;
 
@@ -135,7 +135,8 @@ public static class InventoryCollector
 
     // ---- Software ----
 
-    private static List<SoftwareInfo> Software()
+    /// <param name="includeHidden">Windows can hide programs from its list. Linux has nothing like that.</param>
+    public static List<SoftwareInfo> Software(bool includeHidden = false)
     {
         // A system has one of these. The others are missing and return nothing.
         if (File.Exists("/usr/bin/dpkg-query") && Platform.Run("dpkg-query", "-W", "-f", "${db:Status-Abbrev}\t${Package}\t${Version}\t${Maintainer}\n") is (0, { } debian)) return Packages(debian.Split('\n').Where(l => l.StartsWith("ii", StringComparison.Ordinal)).Select(l => l[(l.IndexOf('\t') + 1)..]));

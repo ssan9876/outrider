@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Net;
-using System.Text;
 using Beacon.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -24,8 +22,6 @@ internal static class Progress
 /// <param name="installing">Called right before the installer starts. From then on the attempt counts as used.</param>
 public sealed class SoftwareInstaller(string directory, ServerClient client, ILogger log, Action installing)
 {
-    private const int InstallerBusy = 1618;
-    private static readonly int[] RestartCodes = [3010, 1641];
     private readonly string _files = Path.Combine(directory, "files");
 
     /// <summary>Clears what a stopped agent left behind. Partial downloads stay for a while, because they can be continued.</summary>
@@ -54,11 +50,16 @@ public sealed class SoftwareInstaller(string directory, ServerClient client, ILo
             if (software.Sha256 is not null)
             {
                 // The download, and again as much for unpacking or installing. The installer itself may still need more.
-                var free = new DriveInfo(Path.GetPathRoot(directory)!).AvailableFreeSpace;
+                var free = new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(directory)! : directory).AvailableFreeSpace;
                 if (free < software.FileSize * 2) return Failure($"Not enough disk space: {free >> 20:N0} MB free, at least {software.FileSize >> 19:N0} MB needed.");
                 file = await new Downloader(client, _files, text => ReportAsync(order, text, stop)).FetchAsync($"/agent/jobs/{order.JobId}/file", software.Sha256, software.FileSize, stop);
-                if (software.IsArchive) await ZipFile.ExtractToDirectoryAsync(file, work, stop);
-                else File.Move(file, Path.Combine(work, software.FileName!));
+                var target = Path.Combine(work, software.FileName!);
+                if (Platform.IsArchive(software.FileName!)) await Platform.ExtractAsync(file, software.FileName!, work, stop);
+                else
+                {
+                    File.Move(file, target);
+                    Platform.MakeUsable(target);
+                }
             }
             await ReportAsync(order, software.Uninstall ? "Uninstalling" : "Installing", stop); // The last moment at which the server can stop it.
             installing();
@@ -67,14 +68,14 @@ public sealed class SoftwareInstaller(string directory, ServerClient client, ILo
             for (var tries = 1; ; tries++)
             {
                 result = await ScriptRunner.RunCommandAsync(software.Command, work, order.TimeoutSeconds, JobResult.MaxActionOutput, stop);
-                if (result.ExitCode != InstallerBusy || tries == 10) break;
+                if (result.ExitCode != Platform.InstallerBusy || tries == 10) break;
                 await Task.Delay(TimeSpan.FromSeconds(30), stop);
             }
             var output = result.Output;
             if (result.Error is not null) return Failure(result.Error, result.ExitCode, WithLog(output, work), result.Truncated);
-            var restart = RestartCodes.Contains(result.ExitCode!.Value);
+            var restart = Platform.RestartCodes.Contains(result.ExitCode!.Value);
             if (result.ExitCode != 0 && !restart && !software.SuccessCodes.Contains(result.ExitCode.Value))
-                return Failure(result.ExitCode == InstallerBusy ? "Another installation was running the whole time." : $"The installer ended with exit code {result.ExitCode}.",
+                return Failure(result.ExitCode == Platform.InstallerBusy ? "Another installation was running the whole time." : $"The installer ended with exit code {result.ExitCode}.",
                     result.ExitCode, WithLog(output, work), result.Truncated);
 
             // Some installers return before they are done, so the change gets a minute to show up.
@@ -151,12 +152,11 @@ public sealed class SoftwareInstaller(string directory, ServerClient client, ILo
                 if (Directory.Exists(path)) return string.IsNullOrWhiteSpace(minimum);
                 if (!File.Exists(path)) return false;
                 if (string.IsNullOrWhiteSpace(minimum)) return true;
-                var version = FileVersionInfo.GetVersionInfo(path);
-                return Detection.VersionIsEnough($"{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart}", minimum);
+                return Detection.VersionIsEnough(Platform.FileVersion(path), minimum);
             default:
                 Directory.CreateDirectory(work);
-                var script = Path.Combine(work, $"detect-{Guid.NewGuid():N}.ps1");
-                await File.WriteAllTextAsync(script, rule.Value, new UTF8Encoding(true), stop);
+                var script = Path.Combine(work, $"detect-{Guid.NewGuid():N}{Platform.ScriptExtension}");
+                await File.WriteAllTextAsync(script, rule.Value, Platform.ScriptEncoding, stop);
                 try
                 {
                     var result = await ScriptRunner.RunAsync(script, 120, 4096, stop);
@@ -178,7 +178,7 @@ public sealed class SoftwareInstaller(string directory, ServerClient client, ILo
             // Windows Installer marks the step that failed with this text. The cause is just above it.
             var failed = Array.FindIndex(lines, l => l.Contains("Return value 3", StringComparison.OrdinalIgnoreCase));
             var part = failed >= 0 ? lines[Math.Max(0, failed - 40)..(failed + 1)] : lines[^Math.Min(60, lines.Length)..];
-            var text = $"{output}{(output.Length > 0 ? "\r\n" : "")}--- {(failed >= 0 ? "From" : "End of")} {log.Name} ---\r\n{string.Join("\r\n", part)}";
+            var text = $"{output}{(output.Length > 0 ? Environment.NewLine : "")}--- {(failed >= 0 ? "From" : "End of")} {log.Name} ---{Environment.NewLine}{string.Join(Environment.NewLine, part)}";
             return text.Length > JobResult.MaxActionOutput ? text[^JobResult.MaxActionOutput..] : text;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return output; }
