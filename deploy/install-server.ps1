@@ -46,6 +46,10 @@ foreach ($rule in @(@{ n = 'Beacon console'; p = 8443 }, @{ n = 'Beacon agents';
 if (Get-NetConnectionProfile -ErrorAction Ignore | Where-Object NetworkCategory -eq 'Public') {
     Write-Warning 'Windows treats this network as Public, so the firewall will block other PCs. Set it to Private, or join the domain.'
 }
+# The service account may not register an event source, and without one the server's warnings and errors go nowhere.
+$source = 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\beacon-server'
+if (-not (Test-Path $source)) { New-Item $source | Out-Null }
+New-ItemProperty $source -Name EventMessageFile -PropertyType ExpandString -Value '%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll' -Force | Out-Null
 Start-Service $name
 "Console: https://${PublicHost}:8443"
 "For a new installation, the setup token is in $data\setup-token.txt"

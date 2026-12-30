@@ -200,6 +200,8 @@ This needs the PostgreSQL client tools (`pg_dump`, `pg_restore`), at least as ne
 `BackupFolder`, `BackupsToKeep`, and `PostgresTools` for the tools' folder. On Linux the service may only write to its data folder, so another
 `BackupFolder` also needs `ReadWritePaths=<folder>` in `systemctl edit beacon-server`. On a network share, limit access to it yourself.
 
+If something goes wrong, look in `journalctl -u beacon-server` on Linux, or in the Application event log (source `beacon-server`) on Windows.
+
 To restore, install the same version or a newer one, stop the service, and run:
 - **Linux:** `sudo -u beacon /opt/beacon/beacon-server restore <file>`
 - **Windows**, as administrator: `beacon-server.exe restore <file>` in the program folder

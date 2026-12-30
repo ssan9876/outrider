@@ -25,7 +25,6 @@ Status 2026-12-28: phases 1 to 9 are built. The product is called **Outrider**; 
   the certificates were lost, with the device still trusting the server. Browser tests cover sign-in codes, second approval, limited accounts, settings,
   alerts, reports and charts. With 1,000 simulated devices all checking in at once, the server answers within 3 seconds. The security review was done by the
   author of the code, not independently. Covered only by automated tests: alert mail (against a test mail server) and the waiting time after the test group.
-  Not tested: backup and restore on a Windows server.
 - **Phase 9, first part,** was tested with the Arm64 agent on Ubuntu 24.04 (in WSL, with systemd): install, repeat install, image mode with a new machine ID,
   uninstall, inventory, every built-in question, bash and Python scripts, stopping a script with its background programs, and four agent updates: a good one, one
   that does not start, one that starts but never checks in and was rolled back after five minutes, and another good one. Automated tests check that work for
@@ -39,8 +38,9 @@ Status 2026-12-28: phases 1 to 9 are built. The product is called **Outrider**; 
   restart. Virtual machines with 0.10.2: Rocky 9 (32 updates) and Fedora 45 with dnf 5 (86), both with SELinux enforcing, a new kernel
   and a restart ordered by the ring; and Debian 13 with a new kernel package. They showed that no update could start under SELinux before 0.10.2, because systemd may not take over the agent's
   pipes there. Windows 11 25H2 with Secure Boot and TPM: agent, MSI packages (install, upgrade, uninstall, failure), three updates, the restart notice for an ordinary user, and the
-  portal with two local users signed in one after the other. MSI packages also on Windows Server 2025. **Not tested yet:** the server on Windows since 0.1.0, with backup and restore;
-  Arm64 Windows; WSUS; alert mail through a real mail server; apps offered to a group of a real domain; and two people signed in at the same moment.
+  portal with two local users signed in one after the other. MSI packages also on Windows Server 2025. The server on Windows Server 2025 with
+  PostgreSQL 16 (0.10.2 and 0.10.3): install, restart, upgrade, jobs, software, agent updates, backups, refused restores, and a rebuild from only the backup with a new database
+  password, after which both devices reconnected by themselves. It showed that the server could not write to the Windows event log before 0.10.3. **Not tested yet:** Arm64 Windows; WSUS; alert mail through a real mail server; apps offered to a group of a real domain; and two people signed in at the same moment.
 
 ## 1. Decisions
 
