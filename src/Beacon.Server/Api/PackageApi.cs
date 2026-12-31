@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Beacon.Server.Api;
 
-public sealed record CreatePackageRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags, List<string>? Architectures, bool ApproveFromDirectory = false);
+public sealed record CreatePackageRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags, List<string>? Architectures, bool ApproveFromDirectory = false, bool Continuous = false);
 
 /// <summary>Builds the package that an imaging tool or administrator runs on each device: a zip, or a tar.gz when it is only for Linux.</summary>
 public static class PackageApi
@@ -27,7 +27,7 @@ public static class PackageApi
         if (chosen.Count == 0) return AdminApi.Problem("Choose at least one processor type.");
         if (chosen.Find(a => !File.Exists(agents.Path(a))) is { } missing)
             return AdminApi.Problem($"The server has no {missing} agent installer in its agents folder.", 409);
-        var (error, config) = await AdminApi.AddKey(new CreateKeyRequest(request.Name, request.MaxUses, request.ValidDays, request.RequireApproval, request.Tags, request.ApproveFromDirectory),
+        var (error, config) = await AdminApi.AddKey(new CreateKeyRequest(request.Name, request.MaxUses, request.ValidDays, request.RequireApproval, request.Tags, request.ApproveFromDirectory, request.Continuous),
             db, options, ca, http, $"install package ({string.Join(", ", chosen)})");
         if (error is not null) return error;
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 (2026-12-30)
+
+### Added
+- Continuous enrollment keys, without an end date or device limit, for images and imaging tools. The form now says plainly who approves devices.
+- **Approve all** for waiting devices. It lists the names first and leaves out possible duplicates.
+- Instructions for installing with Configuration Manager and similar tools.
+
 ## 0.11.0 (2026-12-30)
 
 ### Upgrade notes

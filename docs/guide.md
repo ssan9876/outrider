@@ -65,8 +65,32 @@ their newer version.
 2. Run `install.cmd` as administrator, by hand or as a late step in an imaging tool. It is silent; exit code 0 or 3010 means success.
    To put the agent inside an image, run `install.cmd /image` on the reference PC instead. PCs deployed from it enroll themselves.
    Keep the MSI file name: Windows refuses to reinstall the same version from a renamed file (error 1603).
-3. Approve the devices if the package requires it. **Devices > Pending** can approve many at once.
+3. Approve the devices if the package requires it. Under **Devices > Pending**, tick some, or choose **Approve all**, which lists the names first. It covers every page and
+   respects the search. Possible duplicates are left for you to look at.
 
+**A continuous key** has no end date and no device limit, for example for an image or a shared folder that you use for years. Tick it when you create the package. Revoke it under **Enrollment** at any time; devices that already joined stay.
+
+### Automatically, with an imaging or deployment tool
+Create one package and use it for every PC. Server address, server certificate and key are inside, so there is nothing to configure on the PC:
+1. Under **Enrollment > Create install package**, tick **Continuous key**, and choose who approves:
+   - **Automatic if the PC is in your domain** suits PCs that join the domain. All others wait for you.
+   - **Automatic for every device with this key** needs no domain. Anyone who gets hold of the key can add a device, which then receives what is meant for all devices or
+     for groups that it matches. So let only the tool read the folder.
+2. Extract the zip to the tool's source folder.
+3. In Configuration Manager, OpenSite or a similar tool, create an application or program that runs as SYSTEM, whether or not a user is signed in:
+
+| Setting | Value |
+|---|---|
+| Install | `install.cmd` (on Linux `sh install.sh`) |
+| Uninstall | `msiexec /x beacon-agent-x64.msi /qn` |
+| Detection | The file `C:\Program Files\Beacon\Agent\beacon-agent.exe` exists |
+| Success codes | 0, and 3010 for a needed restart |
+
+In a task sequence, run it late: in full Windows, after the PC has its final name and has joined the domain. Tags that you enter for the package are given to every device that uses it, so a group
+with a rule for the tag can deploy its software right away. Do not detect a certain version, because agents update themselves.
+Outrider does not install updates on PCs with the Configuration Manager client.
+
+Enrolled devices need no key any more. Their certificate is valid for a year, and they renew it by themselves about four months before it ends.
 A device that stays off for four months or longer can lose its certificate. Run a new install package on it, and it enrolls again as a new record.
 
 If a re-imaged PC shows up twice, open the newer record and choose **Merge records** to keep its history.

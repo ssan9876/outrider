@@ -35,8 +35,29 @@ export function Devices({ role }: { role: Role }) {
     api("/devices/approve", "POST", { ids: picked }).then(() => { setChosen([]); setActionError(undefined); reload(); }, (e: Error) => setActionError(e.message))
       .finally(() => setBusy(false));
   };
+  // Everything that waits and matches the search, on all pages. The names are shown first, so nobody approves a device unseen.
+  const [all, setAll] = useState<DeviceList["items"]>();
+  const [allSearch, setAllSearch] = useState("");
+  const listAll = async () => {
+    setBusy(true);
+    try {
+      const found = new Map<string, DeviceList["items"][number]>();
+      for (let p = 1, pages = 1; p <= pages; p++) {
+        const part = await api<DeviceList>(`/devices?${new URLSearchParams({ status: "pending", search, page: String(p) })}`);
+        pages = Math.ceil(part.total / part.pageSize);
+        part.items.forEach(d => found.set(d.id, d));
+      }
+      setActionError(undefined); setAllSearch(search); setAll([...found.values()]);
+    } catch (e) { setActionError((e as Error).message); } finally { setBusy(false); }
+  };
+  const ready = all?.filter(d => !d.duplicate) ?? [];
+  const approveAll = async () => {
+    for (let i = 0; i < ready.length; i += 500) await api("/devices/approve", "POST", { ids: ready.slice(i, i + 500).map(d => d.id) });
+    setAll(undefined); setChosen([]); reload();
+  };
   return <>
     <PageHead title="Devices" note={data && `${data.total.toLocaleString()} ${data.total === 1 ? "device" : "devices"}`}>
+      {approving && eligible.length > 0 && <button disabled={busy} onClick={listAll}>Approve all {data?.total.toLocaleString()}…</button>}
       {eligible.length > 0 && (approving ? <button className="primary" disabled={!picked.length || busy} onClick={approve}>
         {picked.length ? `Approve ${picked.length} selected` : "Approve selected"}</button>
         : <button disabled={!picked.length} onClick={() => navigate("/actions/new", { state: { deviceIds: picked } })}>{picked.length ? `New action on ${devices(picked.length)}` : "New action on selected"}</button>)}
@@ -61,6 +82,12 @@ export function Devices({ role }: { role: Role }) {
           <td>{d.osName} {d.osVersion}</td><td>{d.loggedOnUser}</td><td>{d.lastIp}</td><td><Tags tags={d.tags} /></td></tr>)}</tbody>
       </table></div>)}
     {data && <Pager page={page} total={data.total} size={data.pageSize} go={p => update({ page: String(p) })} />}
+    {all && <Dialog title={ready.length ? `Approve ${devices(ready.length)}?` : "Nothing to approve at once"} close={() => setAll(undefined)}>
+      {ready.length > 0 && <><p>{allSearch ? `These devices match "${allSearch}".` : "These are all waiting devices."} They can then receive scripts, software and updates.</p>
+        <div className="picker-list">{ready.map(d => <div key={d.id}>{d.hostname} <span className="muted">{[d.osName, d.lastIp].filter(Boolean).join(", ")}</span></div>)}</div></>}
+      {all.length > ready.length && <p className="notice">Not included: {devices(all.length - ready.length)} with the same hardware ID as another record. Open each one to approve or merge it.</p>}
+      {ready.length > 0 ? <Form label={`Approve ${devices(ready.length)}`} cancel={() => setAll(undefined)} submit={approveAll}>{null}</Form>
+        : <div className="form-actions"><button onClick={() => setAll(undefined)}>Close</button></div>}</Dialog>}
   </>;
 }
 

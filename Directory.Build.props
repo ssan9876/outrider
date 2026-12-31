@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <!-- Shown by Windows, and checked before anything is signed. -->
     <Product>Outrider</Product>
     <Company>Outrider</Company>

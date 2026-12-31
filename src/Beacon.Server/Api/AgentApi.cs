@@ -44,7 +44,7 @@ public static class AgentApi
         await using var tx = await db.Database.BeginTransactionAsync();
         // One conditional update, so simultaneous enrollments cannot exceed the limit.
         var claimed = await db.EnrollmentKeys
-            .Where(k => k.KeyHash == hash && k.RevokedAt == null && k.ExpiresAt > now && k.UseCount < k.MaxUses)
+            .Where(k => k.KeyHash == hash && k.RevokedAt == null && (k.ExpiresAt == null || k.ExpiresAt > now) && (k.MaxUses == null || k.UseCount < k.MaxUses))
             .ExecuteUpdateAsync(s => s.SetProperty(k => k.UseCount, k => k.UseCount + 1));
         if (claimed == 0)
         {

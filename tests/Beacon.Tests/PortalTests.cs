@@ -199,8 +199,11 @@ public sealed class PortalTests(ServerFixture server) : IClassFixture<ServerFixt
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/apps") { Content = new StringContent(body) };
             if (secret is not null) request.Headers.Add("X-Portal", secret);
-            if (name is not null) request.Headers.Host = name;
-            return await browser.SendAsync(request);
+            if (name is null) return await browser.SendAsync(request);
+            // On its own connection: after refusing a name, .NET's listener on Linux can wrongly close the next answer on the same one.
+            using var other = new HttpClient { BaseAddress = browser.BaseAddress };
+            request.Headers.Host = name;
+            return await other.SendAsync(request);
         }
         var page = await browser.GetAsync("/");
         Assert.Contains("Company apps", await page.Content.ReadAsStringAsync());

@@ -19,7 +19,7 @@ public sealed record LoginRequest(string Username, string Password);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record CreateUserRequest(string Username, string Password, UserRole Role, List<Guid>? ScopeGroupIds = null);
 public sealed record UpdateUserRequest(UserRole Role, bool Disabled, string? NewPassword, List<Guid>? ScopeGroupIds = null);
-public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags, bool ApproveFromDirectory = false);
+public sealed record CreateKeyRequest(string Name, int MaxUses, int ValidDays, bool RequireApproval, List<string>? Tags, bool ApproveFromDirectory = false, bool Continuous = false);
 public sealed record TagsRequest(List<string> Tags);
 public sealed record ApproveRequest(List<Guid> Ids);
 public sealed record MergeRequest(Guid IntoId);
@@ -469,18 +469,18 @@ public static class AdminApi
     {
         var name = request.Name?.Replace("\0", "").Trim() ?? "";
         if (name.Length is 0 or > 100) return (Problem("Enter a name of up to 100 characters."), null);
-        if (request.MaxUses is < 1 or > 10_000) return (Problem("The device limit must be between 1 and 10,000."), null);
-        if (request.ValidDays is < 1 or > 365) return (Problem("The key must be valid for between 1 and 365 days."), null);
+        if (!request.Continuous && request.MaxUses is < 1 or > 10_000) return (Problem("The device limit must be between 1 and 10,000."), null);
+        if (!request.Continuous && request.ValidDays is < 1 or > 365) return (Problem("The key must be valid for between 1 and 365 days."), null);
         if (request.ApproveFromDirectory && !(request.RequireApproval && await db.Directory.AnyAsync()))
             return (Problem("Approval through Active Directory needs a connected domain and required approval."), null);
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var now = DateTimeOffset.UtcNow;
         db.EnrollmentKeys.Add(new EnrollmentKey
         {
-            Name = name, KeyHash = AgentApi.HashKey(secret), MaxUses = request.MaxUses, RequireApproval = request.RequireApproval, ApproveFromDirectory = request.ApproveFromDirectory,
-            Tags = CleanTags(request.Tags), CreatedAt = now, ExpiresAt = now.AddDays(request.ValidDays), CreatedBy = http.Actor(),
+            Name = name, KeyHash = AgentApi.HashKey(secret), MaxUses = request.Continuous ? null : request.MaxUses, RequireApproval = request.RequireApproval, ApproveFromDirectory = request.ApproveFromDirectory,
+            Tags = CleanTags(request.Tags), CreatedAt = now, ExpiresAt = request.Continuous ? null : now.AddDays(request.ValidDays), CreatedBy = http.Actor(),
         });
-        db.AddAudit(http.Actor(), "enrollment-key.created", name, $"{request.MaxUses} devices, {request.ValidDays} days{(purpose is null ? "" : ", " + purpose)}", http.ClientIp());
+        db.AddAudit(http.Actor(), "enrollment-key.created", name, $"{(request.Continuous ? "continuous" : $"{request.MaxUses} devices, {request.ValidDays} days")}{(request.RequireApproval ? "" : ", no approval")}{(purpose is null ? "" : ", " + purpose)}", http.ClientIp());
         await db.SaveChangesAsync();
         return (null, new AgentConfig { ServerUrl = options.AgentUrl, ServerCaPem = ca.CaPem, EnrollmentKey = secret });
     }
