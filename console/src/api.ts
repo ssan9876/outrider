@@ -40,8 +40,8 @@ export interface DeviceDetail extends Omit<DeviceRow, "duplicate"> {
   software: { name: string; version?: string; publisher?: string; installDate?: string }[];
 }
 export interface EnrollmentKey {
-  id: string; name: string; maxUses: number; useCount: number; requireApproval: boolean; approveFromDirectory: boolean; tags: string[];
-  createdAt: string; createdBy: string; expiresAt: string; revokedAt?: string;
+  id: string; name: string; maxUses?: number | null; useCount: number; requireApproval: boolean; approveFromDirectory: boolean; tags: string[];
+  createdAt: string; createdBy: string; expiresAt?: string | null; revokedAt?: string;
 }
 export interface PackageOptions { architectures: string[]; agentVersion?: string }
 export interface UserRow { id: string; username: string; role: Role; disabled: boolean; directory: boolean; mfa: boolean; createdAt: string; lastLoginAt?: string; scopeGroupIds?: string[] | null }

@@ -8,12 +8,13 @@ export function Enrollment() {
   const { data, error, reload } = useApi<EnrollmentKey[]>("/enrollment-keys");
   const { data: options, error: optionsError } = useApi<PackageOptions>("/packages/options");
   const { data: directory } = useApi<DirectoryStatus>("/directory");
-  const [approval, setApproval] = useState(true);
+  const [approval, setApproval] = useState<"person" | "directory" | "none">("person");
   const [creating, setCreating] = useState<"package" | "key">();
-  const close = () => { setCreating(undefined); setApproval(true); };
+  const [continuous, setContinuous] = useState(false);
+  const close = () => { setCreating(undefined); setApproval("person"); setContinuous(false); };
   const [config, setConfig] = useState<object>();
   const [revoking, setRevoking] = useState<EnrollmentKey>();
-  const state = (k: EnrollmentKey) => k.revokedAt ? "Revoked" : Date.parse(k.expiresAt) < Date.now() ? "Expired" : k.useCount >= k.maxUses ? "Used up" : "Active";
+  const state = (k: EnrollmentKey) => k.revokedAt ? "Revoked" : k.expiresAt && Date.parse(k.expiresAt) < Date.now() ? "Expired" : k.maxUses && k.useCount >= k.maxUses ? "Used up" : "Active";
   const architectures = options?.architectures ?? [];
   const kinds: Record<string, string> = { x64: "Windows, Intel and AMD (x64)", arm64: "Windows, Arm (arm64)", "linux-x64": "Linux, Intel and AMD (x64)", "linux-arm64": "Linux, Arm (arm64)" };
   return <>
@@ -24,14 +25,14 @@ export function Enrollment() {
     {options && !architectures.length && <p className="notice">This server has no agent installers, so it cannot create packages. Reinstall the server from a complete build.</p>}
     {data && (data.length === 0 ? <section className="panel empty"><p>Nothing here yet. Create an install package to add your first devices.</p></section> :
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>State</th><th>Devices</th><th>Approval</th><th>Tags</th><th>Expires</th><th>Created by</th><th /></tr></thead>
-        <tbody>{data.map(k => <tr key={k.id}><td>{k.name}</td><td>{state(k)}</td><td>{k.useCount} of {k.maxUses}</td><td>{k.approveFromDirectory ? "By domain match" : k.requireApproval ? "Required" : "Automatic"}</td>
-          <td><Tags tags={k.tags} /></td><td>{when(k.expiresAt)}</td><td>{k.createdBy}</td>
+        <tbody>{data.map(k => <tr key={k.id}><td>{k.name}</td><td>{state(k)}</td><td>{k.maxUses ? `${k.useCount} of ${k.maxUses}` : `${k.useCount}, no limit`}</td><td>{k.approveFromDirectory ? "By domain match" : k.requireApproval ? "Required" : "Automatic"}</td>
+          <td><Tags tags={k.tags} /></td><td>{k.expiresAt ? when(k.expiresAt) : "Never"}</td><td>{k.createdBy}</td>
           <td>{state(k) === "Active" && <button className="quiet" onClick={() => setRevoking(k)}>Revoke</button>}</td></tr>)}</tbody></table></div>)}
     {creating && <Dialog title={creating === "package" ? "Create install package" : "Create enrollment key"} close={close}>
       <Form label={creating === "package" ? "Create and download" : "Create key"} cancel={close} submit={async f => {
       const key = {
-        name: f.get("name"), maxUses: Number(f.get("maxUses")), validDays: Number(f.get("validDays")),
-        requireApproval: f.get("requireApproval") === "on", approveFromDirectory: f.get("approveFromDirectory") === "on", tags: String(f.get("tags")).split(","),
+        name: f.get("name"), maxUses: Number(f.get("maxUses")), validDays: Number(f.get("validDays")), continuous,
+        requireApproval: approval !== "none", approveFromDirectory: approval === "directory", tags: String(f.get("tags")).split(","),
       };
       if (creating === "package") {
         const chosen = f.getAll("architecture").map(String);
@@ -43,12 +44,17 @@ export function Enrollment() {
     }}>
       {creating === "package" && <p className="muted">It works with any imaging tool. On Windows, run <code>install.cmd</code> as administrator. On Linux, run <code>sh install.sh</code> as root. To put the agent inside an image, add <code>/image</code> or <code>--image</code>.</p>}
       <Field label="Name"><input name="name" required maxLength={100} autoFocus placeholder="Accounting PCs" /></Field>
-      <div className="pair"><Field label="Device limit"><input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></Field>
-        <Field label="Valid for (days)"><input name="validDays" type="number" min={1} max={365} defaultValue={7} required /></Field></div>
+      <label className="check"><input type="checkbox" checked={continuous} onChange={e => setContinuous(e.target.checked)} />Continuous key: no end date and no device limit</label>
+      {continuous && <p className="muted">For an image or an imaging tool that you use for years. Store the file safely, and revoke the key here if it gets into the wrong hands.</p>}
+      {!continuous && <div className="pair"><Field label="Device limit"><input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></Field>
+        <Field label="Valid for (days)"><input name="validDays" type="number" min={1} max={365} defaultValue={7} required /></Field></div>}
       <Field label="Tags for new devices" hint="Separate tags with commas"><input name="tags" /></Field>
-      <label className="check"><input type="checkbox" name="requireApproval" checked={approval} onChange={e => setApproval(e.target.checked)} />Require approval for each device</label>
-      {approval && directory?.connected && <><label className="check"><input type="checkbox" name="approveFromDirectory" />Approve automatically if the PC is in {directory.domain}</label>
-        <p className="muted">The PC's name has to match an enabled computer account that no other device uses. Names can be faked, so keep the device limit and lifetime low.</p></>}
+      <fieldset><legend>Approval</legend>
+        <label className="check"><input type="radio" name="approval" checked={approval === "person"} onChange={() => setApproval("person")} />Someone approves each device under Devices</label>
+        {directory?.connected && <label className="check"><input type="radio" name="approval" checked={approval === "directory"} onChange={() => setApproval("directory")} />Automatic if the PC is in {directory.domain}, otherwise someone approves it</label>}
+        <label className="check"><input type="radio" name="approval" checked={approval === "none"} onChange={() => setApproval("none")} />Automatic for every device with this key</label>
+        {approval === "directory" && <small className="muted">The PC's name has to match an enabled computer account that no other device uses. Names can be faked.</small>}
+        {approval === "none" && <small className="muted">Anyone who gets hold of the key can add a device, which then receives the scripts and software meant for all devices or for groups that it matches.{continuous && " This key never ends, so give only your imaging tool access to it."}</small>}</fieldset>
       {creating === "package" && <fieldset><legend>Systems</legend>{architectures.map(a => <label className="check" key={a}>
         <input type="checkbox" name="architecture" value={a} defaultChecked={a === "x64" || architectures.length === 1} />{kinds[a] ?? a}</label>)}
         <small className="muted">Agent version {options?.agentVersion}</small></fieldset>}

@@ -75,6 +75,27 @@ public sealed class EndToEndTests(ServerFixture server) : IClassFixture<ServerFi
     }
 
     [Fact]
+    public async Task Continuous_key_has_no_limit_and_can_be_revoked()
+    {
+        Task<HttpResponseMessage> Create(string name, bool requireApproval) => server.Admin.PostAsJsonAsync("/api/enrollment-keys",
+            new { name, maxUses = 0, validDays = 0, continuous = true, requireApproval });
+        // Without the choice, the limits still apply.
+        Assert.Equal(HttpStatusCode.BadRequest, (await server.Admin.PostAsJsonAsync("/api/enrollment-keys", new { name = "x", requireApproval = true })).StatusCode);
+
+        var config = (await (await Create("Shared image", true)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<AgentConfig>())!;
+        for (var i = 0; i < 12; i++) Assert.Equal(AgentStates.Pending, (await (await ServerFixture.Enroll(config, $"CONT-{i}")).CheckIn($"CONT-{i}")).State);
+        var key = (await Get("/api/enrollment-keys")).EnumerateArray().Single(k => k.GetProperty("name").GetString() == "Shared image");
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null, 12), (key.GetProperty("maxUses").ValueKind, key.GetProperty("expiresAt").ValueKind, key.GetProperty("useCount").GetInt32()));
+
+        (await server.Admin.PostAsync($"/api/enrollment-keys/{key.GetProperty("id").GetGuid()}/revoke", null)).EnsureSuccessStatusCode();
+        await Assert.ThrowsAsync<RejectedException>(() => ServerFixture.Enroll(config, "CONT-LATE"));
+
+        // For imaging tools: nobody has to approve anything.
+        var automatic = (await (await Create("Imaging tool", false)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<AgentConfig>())!;
+        Assert.Equal(AgentStates.Active, (await (await ServerFixture.Enroll(automatic, "IMAGED-1")).CheckIn("IMAGED-1")).State);
+    }
+
+    [Fact]
     public async Task Revoked_key_is_refused()
     {
         var config = await server.CreateKey();

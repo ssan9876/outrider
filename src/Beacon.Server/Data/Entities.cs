@@ -52,14 +52,15 @@ public sealed class EnrollmentKey
     public required string Name { get; set; }
     /// <summary>SHA-256 of the key. The key itself is shown once and never stored.</summary>
     public required string KeyHash { get; set; }
-    public int MaxUses { get; set; }
+    /// <summary>Null for a continuous key, which has neither a limit nor an end.</summary>
+    public int? MaxUses { get; set; }
     public int UseCount { get; set; }
     public bool RequireApproval { get; set; }
     /// <summary>Devices still wait, but a matching computer in Active Directory approves them.</summary>
     public bool ApproveFromDirectory { get; set; }
     public List<string> Tags { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public string CreatedBy { get; set; } = "";
 }

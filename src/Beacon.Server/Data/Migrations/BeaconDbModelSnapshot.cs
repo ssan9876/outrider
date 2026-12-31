@@ -508,14 +508,14 @@ namespace Beacon.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<DateTimeOffset>("ExpiresAt")
+                    b.Property<DateTimeOffset?>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("KeyHash")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<int>("MaxUses")
+                    b.Property<int?>("MaxUses")
                         .HasColumnType("integer");
 
                     b.Property<string>("Name")
