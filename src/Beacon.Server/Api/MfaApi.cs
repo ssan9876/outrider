@@ -210,7 +210,8 @@ public static class MfaApi
         return AdminApi.Problem(user.LockedUntil > DateTimeOffset.UtcNow ? "Too many wrong codes. Wait 15 minutes, then sign in again." : WrongCode, status);
     }
 
-    private static Task<User?> Lock(BeaconDb db, Guid id) => db.Users.FromSql($"""SELECT * FROM "Users" WHERE "Id" = {id} FOR UPDATE""").SingleOrDefaultAsync();
+    /// <summary>The caller must not have read the user before with the same context, or it would get the old values.</summary>
+    internal static Task<User?> Lock(BeaconDb db, Guid id) => db.Users.FromSql($"""SELECT * FROM "Users" WHERE "Id" = {id} FOR UPDATE""").SingleOrDefaultAsync();
     private static Task<User> Me(BeaconDb db, HttpContext http) => db.Users.SingleAsync(u => u.Id == http.UserId());
     private static string Identity(User user) => $"{user.Id}|{user.SecurityStamp}";
     private static string Digits(string? code) => new([.. (code ?? "").Where(c => !char.IsWhiteSpace(c))]);

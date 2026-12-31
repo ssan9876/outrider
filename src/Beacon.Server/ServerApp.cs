@@ -32,6 +32,31 @@ public static class ServerApp
         return options;
     }
 
+    public static string Version => typeof(ServerApp).Assembly.GetName().Version!.ToString(3);
+
+    /// <summary>"beacon-server health [seconds]": waits until the server on this machine answers. The install scripts use it.</summary>
+    public static async Task<int> CheckHealthAsync(string[] args)
+    {
+        var until = DateTime.UtcNow.AddSeconds(args.Length > 1 && int.TryParse(args[1], out var seconds) ? seconds : 0);
+        // It asks this machine only, whose certificate is made for its public name.
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false, ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator })
+            { BaseAddress = new Uri($"https://127.0.0.1:{ReadOptions().ConsolePort}"), Timeout = TimeSpan.FromSeconds(10) };
+        while (true)
+        {
+            string problem;
+            try
+            {
+                using var response = await client.GetAsync("/api/health");
+                // Older versions answer every path with the console's page.
+                if (response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "application/json") { Console.WriteLine("The server is running."); return 0; }
+                problem = $"The server answered {(int)response.StatusCode}.";
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { problem = "The server does not answer."; }
+            if (DateTime.UtcNow >= until) { Console.Error.WriteLine(problem); return 1; }
+            await Task.Delay(1000);
+        }
+    }
+
     public static WebApplication Build(string[] args)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -139,6 +164,7 @@ public static class ServerApp
             }
             await next(http);
         });
+        app.Use(AgentApi.Guard);
         app.UseStaticFiles();
         app.UseRouting();
         app.UseRateLimiter();

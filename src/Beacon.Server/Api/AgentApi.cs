@@ -242,11 +242,32 @@ public static class AgentApi
     }
 
     /// <summary>
+    /// Runs before anything of the request is read, so that only known devices can make the server work through a large message.
+    /// Enrolling is open to everyone, but limited in number and size.
+    /// </summary>
+    public static async Task Guard(HttpContext http, RequestDelegate next)
+    {
+        if (http.Request.Path.StartsWithSegments("/agent"))
+        {
+            if (http.Request.Path.Equals("/agent/enroll", StringComparison.OrdinalIgnoreCase))
+                http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = 64 * 1024;
+            else if (await Authenticate(http, http.RequestServices.GetRequiredService<BeaconDb>()) is not { } device)
+            {
+                http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            else http.Items[typeof(Device)] = device;
+        }
+        await next(http);
+    }
+
+    /// <summary>
     /// The TLS layer has already checked that our CA issued the certificate. This maps it to a device and
     /// enforces revocation on every request.
     /// </summary>
     internal static async Task<Device?> Authenticate(HttpContext http, BeaconDb db)
     {
+        if (http.Items[typeof(Device)] is Device known) return known; // By Guard, for this request.
         if (http.Connection.ClientCertificate is not { } cert) return null;
         var thumbprint = Thumbprint(cert);
         var device = await db.Devices.SingleOrDefaultAsync(d => d.CertThumbprint == thumbprint || d.NextCertThumbprint == thumbprint);

@@ -106,7 +106,7 @@ public sealed class Backups(ServerOptions options)
         finally { Directory.Delete(work, true); }
     }
 
-    private static string ServerVersion => typeof(Backups).Assembly.GetName().Version!.ToString(3);
+    private static string ServerVersion => ServerApp.Version;
 
     private async Task<bool> IsRunningAsync()
     {

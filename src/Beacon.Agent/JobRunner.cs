@@ -120,7 +120,13 @@ public sealed class JobRunner(AgentStore store, Func<AgentConfig, ServerClient> 
                 await FinishAsync(client, path, entry, new JobResult(null, "", false, "Cancelled before it started.", 0, Cancelled: true), stop);
                 return;
             }
-            catch (HttpRequestException) { } // The order is valid, so a network fault does not stop it.
+            catch (RejectedException)
+            {
+                await FinishAsync(client, path, entry, new JobResult(null, "", false, "The server no longer accepts this device, so it did not start.", 0), stop);
+                return;
+            }
+            // Without a result the server would send nothing else until this order expires.
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !stop.IsCancellationRequested) { } // The order is valid, so a network fault does not stop it.
             log.LogInformation("Running job {JobId}.", order.JobId);
         }
         if (patches is not null)

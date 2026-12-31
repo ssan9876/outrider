@@ -111,9 +111,20 @@ public sealed class JobControlTests(ServerFixture server) : JobTestBase(server),
             await Db(db => db.Jobs.Where(j => j.Id == late).ExecuteUpdateAsync(s => s.SetProperty(j => j.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
             Assert.Equal(HttpStatusCode.Conflict, (await second.PostAsync($"/api/jobs/{late}/approve", null)).StatusCode);
             Assert.Empty(await Work(device));
-            // A question changes nothing, so it is never held up.
-            await Start(new { kind = "Question", builtIn = (string?)null, name = "Q", script = "'x'", timeoutSeconds = 30, target = Target(device), expectedDevices = 1 });
-            Assert.Single(await Work(device));
+            // The questions that come with the server change nothing, so they are never held up.
+            var builtIn = await Start(new { kind = "Question", builtIn = "disk-space", target = Target(device), expectedDevices = 1 });
+            Assert.Equal(builtIn, Assert.Single(await Work(device)).JobId);
+            await Result(device, builtIn);
+            // Any other script runs with full rights, whatever it is called.
+            var typed = await Start(new { kind = "Question", name = "Q", script = "'x'", timeoutSeconds = 30, target = Target(device), expectedDevices = 1 });
+            var response = await Server.Admin.PostAsJsonAsync("/api/scripts", new { kind = "Question", name = "Sensor", body = "'x'", timeoutSeconds = 30 });
+            var scriptId = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            await Start(new { kind = "Question", scriptId, target = Target(device), expectedDevices = 1 });
+            // Naming a built-in question as well does not help.
+            await Start(new { kind = "Question", scriptId, builtIn = "disk-space", target = Target(device), expectedDevices = 1 });
+            Assert.Empty(await Work(device));
+            (await second.PostAsync($"/api/jobs/{typed}/approve", null)).EnsureSuccessStatusCode();
+            Assert.Equal(typed, Assert.Single(await Work(device)).JobId);
         }
         finally { await Settings(jobHistoryDays: 180); }
     }

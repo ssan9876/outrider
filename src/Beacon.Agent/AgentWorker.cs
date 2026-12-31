@@ -201,6 +201,9 @@ public sealed class AgentWorker(AgentStore store, ILogger<AgentWorker> log) : Ba
         var state = store.LoadState()!;
         var cert = store.FindCertificate(state.CertThumbprint)
             ?? throw new RejectedException($"The device certificate is missing. Run '{Platform.Command} reset' and enroll again.");
+        // The server would break the connection off without a word. With a new install package, being refused leads to enrolling again.
+        if (cert.NotAfter < DateTime.Now)
+            throw new RejectedException($"The device certificate expired on {cert.NotAfter:yyyy-MM-dd}, or this device's clock is wrong. Install a new install package to enroll again.");
         if (timeout is null) _certificateExpires = cert.NotAfter;
         return new ServerClient(config.ServerUrl, config.ServerCaPem, cert, timeout);
     }

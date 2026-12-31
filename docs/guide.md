@@ -13,21 +13,39 @@ How to install, use and look after Outrider. For an overview, see the [README](.
 - [Agent updates](#agent-updates)
 - [Backups](#backups)
 - [Active Directory (optional)](#active-directory-optional)
+- [Monitoring](#monitoring)
+- [Uninstall](#uninstall)
 
 ## Install the server
-[Build](../README.md#build) Outrider first. You also need PostgreSQL with an empty database and a user that owns it.
+[Download](https://github.com/ssan9876/outrider/releases) Outrider for your server's system and unpack it. You also need PostgreSQL with an empty database and a user that
+owns it, and its client tools (`pg_dump`, `pg_restore`) on the server. In the unpacked folder, run:
 
-- **Linux:** `BEACON_DATABASE='Host=...;Database=...;Username=...;Password=...' deploy/install-server.sh out/server-linux-x64 beacon.lab.local`
-- **Windows:** `deploy\install-server.ps1 -Files out\server-win-x64 -PublicHost beacon.lab.local` (asks for the connection string)
+- **Linux**, as root: `./install-server.sh server outrider.lab.local`
+- **Windows**, as administrator: `powershell -ExecutionPolicy Bypass -File install-server.ps1 -Files server -PublicHost outrider.lab.local`
 
-The second value is the name or IP address agents will use. Open `https://<server>:8443` and enter the setup token
+Both ask for the database connection, such as `Host=127.0.0.1;Database=outrider;Username=outrider;Password=...`. For unattended use, set it as the environment variable `BEACON_DATABASE`.
+If you [built](../README.md#build) Outrider yourself, the scripts are in `deploy` and the server folders in `out`.
+
+What the scripts change: they add the program, a service with its own limited account, a protected data folder, and on Windows two firewall rules (ports 8443 and 8444) and an event log source.
+On Linux, open the two ports yourself if a firewall is on.
+
+The last value is the address agents will use. Prefer a name to an IP address, because agents cannot be moved to another address later without a new install package. Open `https://<server>:8443` and enter the setup token
 from the server's data folder: `/var/lib/beacon` or `C:\ProgramData\Beacon\Server`.
 The browser warns about the certificate because the server creates its own.
 
 **Keep copies of the backups on another machine** (see [Backups](#backups)). Losing `certs/ca.key` means every device must enroll again.
 
-**Upgrade:** make a backup, run the install script again with the new files, and the server updates its database at the start. Going back to
-an older version needs the backup from before the upgrade.
+### Upgrade
+Unpack the new version and run its install script again. The address is not needed this time. The script
+1. checks that the new version can run on this machine,
+2. stops the server and makes a [backup](#backups) with the old version,
+3. starts the new version, which updates the database, and waits until it answers.
+
+If it does not answer within 5 minutes, the script brings back the old version and the data from the backup, and says so. If the backup fails, nothing is changed. A very large database may
+need longer: set `BEACON_START_SECONDS` on Linux or `-StartSeconds` on Windows. `--no-backup` or `-NoBackup` upgrades without a way back.
+
+To go back later, install the older version again and [restore](#backups) the backup from before the upgrade. Everything since then is lost. Agents that already updated themselves keep
+their newer version.
 
 ## Sign-in and roles
 - **Viewers** look, **operators** also run saved scripts, deploy and approve, and **administrators** also change settings, scripts and software.
@@ -35,10 +53,11 @@ an older version needs the backup from before the upgrade.
   Ten recovery codes help when the phone is lost, and another administrator can reset the app under **Users**. If nobody can sign in, run
   `sudo -u beacon /opt/beacon/beacon-server reset-mfa <username>` on the server. For a test lab, `"RequireMfa": false` in the `Beacon`
   section of `settings.json` makes the app optional.
+- **Sessions** end after 8 hours without use, and after 12 hours in any case. Signing out ends the session in that browser at once.
 - **Limit viewers and operators to groups** under **Users**. They then see and manage only those devices. They cannot change groups, approve
   devices or updates, or stop work that also covers other devices. Domain accounts appear there after their first sign-in and cover all devices until then.
 - **Second approval** (**Settings**, off by default): scripts and deployments from a chosen number of devices wait until a different administrator
-  approves them. It prevents mistakes, but not a dishonest administrator, who can change the setting or add an account. The audit log shows both.
+  approves them, and so do questions with a script of your own. The questions that come with Outrider never wait. It prevents mistakes, but not a dishonest administrator, who can change the setting or add an account. The audit log shows both.
   Patching follows its own approvals and is not included.
 
 ## Add PCs
@@ -47,6 +66,8 @@ an older version needs the backup from before the upgrade.
    To put the agent inside an image, run `install.cmd /image` on the reference PC instead. PCs deployed from it enroll themselves.
    Keep the MSI file name: Windows refuses to reinstall the same version from a renamed file (error 1603).
 3. Approve the devices if the package requires it. **Devices > Pending** can approve many at once.
+
+A device that stays off for four months or longer can lose its certificate. Run a new install package on it, and it enrolls again as a new record.
 
 If a re-imaged PC shows up twice, open the newer record and choose **Merge records** to keep its history.
 
@@ -200,3 +221,19 @@ then asks for the account and groups. After that:
 
 Keep a local administrator for when the domain is unavailable; Outrider does not let you remove the last one. One domain controller
 is supported per server. If the domain's own CA issued its certificate, renewals are accepted automatically.
+
+## Monitoring
+`https://<server>:8443/api/health` answers `{"status":"ok"}` with code 200 while the server and its database work, and 503 when the database does not answer. It needs no sign-in and reveals
+nothing else. On the server itself, `beacon-server health` does the same with an exit code, and `beacon-server version` shows the version.
+
+## Uninstall
+Remove the agents first, while the server can still reach them. They would otherwise stay on the devices and keep looking for their server.
+
+- **Agent on Windows:** **Settings > Apps > Outrider Agent > Uninstall**, or silently `msiexec /x beacon-agent-x64.msi /qn` with the installer from the install package. This removes the
+  program, the service, the device's key and its settings, and Windows' own automatic updates work as before.
+- **Agent on Linux:** `sudo outrider-agent uninstall`
+- **Server on Linux**, as root: `./uninstall-server.sh`
+- **Server on Windows**, as administrator: `powershell -ExecutionPolicy Bypass -File uninstall-server.ps1`
+
+The server's settings, certificates and backups stay, so that you can install it again. `--purge` or `-Purge` removes them too; the devices can then never connect again without a new
+install package. The PostgreSQL database is never touched. Delete it yourself if you no longer need it. Revoke or delete a device's record in the console as well.

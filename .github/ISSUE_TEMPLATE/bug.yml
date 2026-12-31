@@ -1,0 +1,25 @@
+name: Bug report
+description: Something does not work as the guide says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Security problem?** Do not report it here, but [privately](https://github.com/ssan9876/outrider/security/advisories/new). This page is public: remove names, addresses, keys and passwords from logs."
+  - type: textarea
+    id: what
+    attributes: { label: What happened, and what did you expect?, description: The steps that lead to it help the most. }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Outrider version, description: "beacon-server version, or the agent version in the console" }
+    validations: { required: true }
+  - type: dropdown
+    id: part
+    attributes: { label: Where, multiple: true, options: [Server on Windows, Server on Linux, Windows agent, Linux agent, Console, Install or upgrade] }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: Operating system, placeholder: "Windows 11 25H2 x64, or Debian 13" }
+  - type: textarea
+    id: log
+    attributes: { label: Log, description: "Server: journalctl -u beacon-server, or the Application event log. Agent: journalctl -u outrider-agent, or the Application event log.", render: text }
