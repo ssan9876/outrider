@@ -4,7 +4,7 @@
 #   sh install.sh --image   install into a reference image; machines deployed from the image enroll themselves
 # Exit codes: 0 success, anything else is a failure.
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 image=
 case "${1-}" in
   '') ;;
