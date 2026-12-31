@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What SignPath signs for a release. Copy it into the project's artifact configuration at SignPath. Only files built from this repository
+     are signed, and only if they carry its name and the version of the release. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <msi-file-set>
+      <include path="agents/beacon-agent-x64.msi" />
+      <include path="agents/beacon-agent-arm64.msi" />
+      <for-each>
+        <pe-file path="**/beacon-agent.exe" product-name="Outrider" product-version="${version}">
+          <authenticode-sign description="Outrider agent" description-url="https://github.com/ssan9876/outrider" />
+        </pe-file>
+        <authenticode-sign description="Outrider agent" description-url="https://github.com/ssan9876/outrider" />
+      </for-each>
+    </msi-file-set>
+    <pe-file-set product-name="Outrider" product-version="${version}">
+      <include path="server/beacon-server.exe" />
+      <include path="server/beacon-server.dll" />
+      <include path="server/Beacon.Contracts.dll" />
+      <for-each>
+        <authenticode-sign description="Outrider server" description-url="https://github.com/ssan9876/outrider" />
+      </for-each>
+    </pe-file-set>
+    <powershell-file-set>
+      <include path="scripts/install-server.ps1" />
+      <include path="scripts/uninstall-server.ps1" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </powershell-file-set>
+  </zip-file>
+</artifact-configuration>

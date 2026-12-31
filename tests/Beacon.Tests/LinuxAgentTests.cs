@@ -2,6 +2,8 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Beacon.Agent;
 using Beacon.Contracts;
@@ -56,6 +58,67 @@ public sealed class LinuxAgentTests(ServerFixture server) : JobTestBase(server),
         JobDevice? row = null;
         await Until(async () => (row = await Db(db => db.JobDevices.AsNoTracking().SingleAsync(t => t.JobId == job))).FinishedAt is not null);
         return row!;
+    }
+
+    [Fact]
+    public async Task A_new_package_revives_a_device_whose_certificate_expired()
+    {
+        var store = new AgentStore(Path.Combine(Path.GetTempPath(), $"agent-{Guid.NewGuid():N}"));
+        try
+        {
+            store.SaveConfig(await Server.CreateKey());
+            using (var worker = new AgentWorker(store, NullLogger<AgentWorker>.Instance)) await worker.RunOnceAsync(default);
+            var id = store.LoadState()!.DeviceId;
+            var certs = Path.Combine(Server.Services.GetRequiredService<ServerOptions>().DataDirectory, "certs");
+            using var ca = X509Certificate2.CreateFromPemFile(Path.Combine(certs, "ca.crt"), Path.Combine(certs, "ca.key"));
+            using var key = store.CreateKey();
+            var request = new CertificateRequest($"CN={id}", key.Key, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false));
+            using var expired = request.Create(ca.SubjectName, X509SignatureGenerator.CreateForECDsa(ca.GetECDsaPrivateKey()!), DateTimeOffset.UtcNow.AddHours(-20), DateTimeOffset.UtcNow.AddHours(-1), RandomNumberGenerator.GetBytes(16));
+            store.SaveState(new AgentState(id, store.Install(expired.ExportCertificatePem(), key)));
+
+            using var late = new AgentWorker(store, NullLogger<AgentWorker>.Instance);
+            Assert.Contains("expired", (await Assert.ThrowsAsync<RejectedException>(() => late.RunOnceAsync(default))).Message);
+            Assert.Equal(id, store.LoadState()!.DeviceId); // Without a new key nothing is thrown away.
+            store.SaveConfig(await Server.CreateKey());
+            Assert.Equal(AgentStates.Active, (await late.RunOnceAsync(default)).State);
+            Assert.NotEqual(id, store.LoadState()!.DeviceId);
+        }
+        finally { Directory.Delete(store.Directory, true); }
+    }
+
+    /// <summary>A server that is reachable but fails when the agent says that it starts.</summary>
+    [Theory]
+    [InlineData(false)] // It does not answer in time.
+    [InlineData(true)] // It refuses the device.
+    public async Task An_order_that_cannot_be_announced_still_ends_with_a_result(bool refuses)
+    {
+        var store = new AgentStore(Path.Combine(Path.GetTempPath(), $"agent-{Guid.NewGuid():N}"));
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            store.SaveConfig(await Server.CreateKey());
+            using (var worker = new AgentWorker(store, NullLogger<AgentWorker>.Instance)) await worker.RunOnceAsync(default);
+            var state = store.LoadState()!;
+            var job = await Script(state.DeviceId, "echo ran");
+            // The first connection only waits for work. The second one belongs to the job.
+            var connections = 0;
+            ServerClient Connect(AgentConfig config) => new(config.ServerUrl, config.ServerCaPem, Interlocked.Increment(ref connections) == 2 && refuses ? null : store.FindCertificate(state.CertThumbprint),
+                connections == 2 && !refuses ? TimeSpan.FromTicks(1) : TimeSpan.FromSeconds(150));
+            var runner = new JobRunner(store, Connect, new SystemUpdater(store, NullLogger.Instance), NullLogger.Instance, () => { });
+            var running = runner.RunAsync(stop.Token);
+            await Until(async () => await Task.FromResult(Directory.EnumerateFiles(Path.Combine(store.Directory, "jobs"), "*.json").Any(f => File.ReadAllText(f).Contains("durationMs"))));
+            stop.Cancel();
+            await running;
+            // Reported as soon as there is a working connection.
+            using var again = new CancellationTokenSource();
+            running = new JobRunner(store, Connect, new SystemUpdater(store, NullLogger.Instance), NullLogger.Instance, () => { }).RunAsync(again.Token);
+            var row = await Finished(job);
+            again.Cancel();
+            await running;
+            Assert.Equal(refuses ? (JobDeviceStatus.Failed, null) : (JobDeviceStatus.Succeeded, "ran"), (row.Status, row.Output?.Trim() is { Length: > 0 } output ? output : null));
+        }
+        finally { Directory.Delete(store.Directory, true); }
     }
 
     [Fact]

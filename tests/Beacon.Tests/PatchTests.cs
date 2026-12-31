@@ -217,6 +217,72 @@ public sealed class PatchTests(ServerFixture server) : IClassFixture<ServerFixtu
     }
 
     [Fact]
+    public async Task One_device_cannot_hide_or_push_an_update()
+    {
+        TestDevice bad = await Device("VOTE-BAD"), a = await Device("VOTE-A"), b = await Device("VOTE-B");
+        UpdateInfo real = Update(title: "Real security update"), preview = Update("Other", optional: true, title: "Preview");
+        // It is first, and calls the security update harmless and the preview urgent.
+        await Report(bad, missing: [real with { Title = "Nothing", Category = "Other", Optional = true }, preview with { Category = "Security", Optional = false }]);
+        await Report(a, missing: [real, preview]);
+        // One against one: the more serious answer counts.
+        var ring = await Ring("Vote", "VOTE-", auto: true, enabled: false);
+        Assert.Equal(("Real security update", "Security", false), await Stored(real));
+        await Report(b, missing: [real, preview]);
+        await Report(bad, missing: [real with { Title = "Nothing", Category = "Other" }, preview with { Category = "Security", Optional = false }]);
+        Assert.Equal(("Real security update", "Security", false), await Stored(real));
+        Assert.Equal(("Preview", "Other", true), await Stored(preview));
+        await Db(db => db.Rings.ExecuteUpdateAsync(s => s.SetProperty(r => r.Enabled, true)));
+        await Sweep();
+        Assert.Equal((true, false), (await Approved(ring, real), await Approved(ring, preview)));
+    }
+
+    private Task<(string, string, bool)> Stored(UpdateInfo update) => Db(async db => await db.Updates.AsNoTracking().SingleAsync(u => u.Id == update.Id) is var u ? (u.Title, u.Category, u.Optional) : default);
+
+    [Fact]
+    public async Task A_device_cannot_occupy_an_update_of_the_other_system()
+    {
+        TestDevice windows = await Device("OCC-WIN"), linux = await Device("OCC-LIN");
+        await linux.Client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest("OCC-LIN", "0.10.3", null, null, null, Platform: "Linux"), default);
+        var update = Update();
+        UpdateInfo Package(string system, string source, string version) => Update() with { Id = LinuxUpdates.Id(system, source, version), Title = LinuxUpdates.Title(system, source, version) };
+        var package = Package("Red Hat Enterprise Linux 9 (Plow)", "openssl", "1:3.0.7-28.el9");
+        await Report(linux, missing: [update with { Title = "openssl 1 (Linux)" }, package with { Title = "other 1.0 (Linux)" }]);
+        await Report(windows, missing: [package]);
+        Assert.Equal(0, await Db(db => db.Updates.CountAsync(u => u.Id == update.Id || u.Id == package.Id)));
+        await Report(windows, missing: [update]);
+        await Report(linux, missing: [package]);
+        Assert.Equal((DevicePlatform.Windows, DevicePlatform.Linux), (await Platform(update), await Platform(package)));
+        // Repairs what an earlier version stored for the wrong system.
+        await Db(db => db.Updates.Where(u => u.Id == update.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Platform, DevicePlatform.Linux).SetProperty(u => u.Category, "Other")));
+        await Report(windows, missing: [update]);
+        Assert.Equal((DevicePlatform.Windows, "Security"), (await Platform(update), (await Stored(update)).Item2));
+    }
+
+    private Task<DevicePlatform> Platform(UpdateInfo update) => Db(db => db.Updates.Where(u => u.Id == update.Id).Select(u => u.Platform).SingleAsync());
+
+    [Fact]
+    public async Task Devices_stay_in_their_ring_when_its_group_goes()
+    {
+        var device = await Device("KEEP-1");
+        var created = await server.Admin.PostAsJsonAsync("/api/groups", new { name = "Careful", deviceIds = new[] { device.Id } });
+        var group = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var careful = await Ring("Careful ring", "NOBODY");
+        await Db(db => db.Rings.Where(r => r.Id == careful).ExecuteUpdateAsync(s => s.SetProperty(r => r.TargetJson, JsonSerializer.Serialize(new TargetSpec(GroupId: group), JsonSerializerOptions.Default))));
+        var everyone = await Ring("Everyone", "KEEP-");
+        Task<Guid?> Current() => Db(db => db.Devices.Where(d => d.Id == device.Id).Select(d => d.RingId).SingleAsync());
+        Assert.Equal(careful, await Current());
+        var refused = await server.Admin.DeleteAsync($"/api/groups/{group}");
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("Careful ring", await refused.Content.ReadAsStringAsync());
+        // Even if it is gone some other way, nothing moves by itself.
+        await Db(db => db.Groups.Where(g => g.Id == group).ExecuteDeleteAsync());
+        await Sweep();
+        Assert.Equal(careful, await Current());
+        (await server.Admin.DeleteAsync($"/api/patching/rings/{careful}")).EnsureSuccessStatusCode();
+        Assert.Equal(everyone, await Current());
+    }
+
+    [Fact]
     public async Task A_failed_scan_keeps_the_last_list()
     {
         var device = await Device("SCAN-1");

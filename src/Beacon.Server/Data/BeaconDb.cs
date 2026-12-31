@@ -6,6 +6,7 @@ namespace Beacon.Server.Data;
 public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<UserSession> Sessions => Set<UserSession>();
     public DbSet<EnrollmentKey> EnrollmentKeys => Set<EnrollmentKey>();
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<DeviceSoftware> Software => Set<DeviceSoftware>();
@@ -52,6 +53,7 @@ public sealed class BeaconDb(DbContextOptions<BeaconDb> options) : DbContext(opt
             e.HasIndex(x => x.DirectoryId).IsUnique();
             e.Property(x => x.Role).HasConversion<string>();
         });
+        b.Entity<UserSession>().HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<EnrollmentKey>().HasIndex(x => x.KeyHash).IsUnique();
         b.Entity<Device>(e =>
         {

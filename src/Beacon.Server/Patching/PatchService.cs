@@ -72,7 +72,9 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
         foreach (var ring in rings)
         {
             var (found, _, problem) = await Targeting.ResolveAsync(db, JsonSerializer.Deserialize<TargetSpec>(ring.TargetJson), null);
-            if (problem is null) foreach (var id in await found!.Select(d => d.Id).ToListAsync(cancel)) wanted.TryAdd(id, ring);
+            // If its devices cannot be determined, they stay. Moving on, they could land in a ring that restarts them.
+            var members = problem is null ? found! : db.Devices.Where(d => d.RingId == ring.Id);
+            foreach (var id in await members.Select(d => d.Id).ToListAsync(cancel)) wanted.TryAdd(id, ring);
         }
         var current = await db.Devices.Select(d => new { d.Id, d.RingId, d.ManageUpdates, d.PatchManager }).ToListAsync(cancel);
         var changes = current.Select(d => (d.Id, Old: (d.RingId, d.ManageUpdates), New: wanted.TryGetValue(d.Id, out var r)
@@ -172,6 +174,43 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
 
     // ---- What devices report ----
 
+    /// <summary>What a device says about an update.</summary>
+    private sealed record Claim(string Title, string? Kb, string Category, string? Severity, long SizeBytes, DateTimeOffset? ReleasedAt, bool Optional)
+    {
+        public static Claim Of(UpdateInfo u) => new(AgentApi.Clean(u.Title, 300)!, AgentApi.Clean(u.Kb, 50), UpdateCategories.All.Contains(u.Category) ? u.Category : UpdateCategories.Other,
+            AgentApi.Clean(u.Severity, 50), Math.Max(0, u.SizeBytes), u.ReleasedAt?.ToUniversalTime(), u.Optional);
+        public static Claim Of(SystemUpdate u) => new(u.Title, u.Kb, u.Category, u.Severity, u.SizeBytes, u.ReleasedAt, u.Optional);
+        public bool Serious => !Optional && Category is UpdateCategories.Security or UpdateCategories.Critical;
+        public bool SameAs(Claim other) => (Title, Category, Optional) == (other.Title, other.Category, other.Optional);
+    }
+
+    /// <summary>
+    /// The ID shows which system an update is for, so a device cannot occupy an update of the other system. Only Linux IDs can be checked further.
+    /// </summary>
+    private static bool Believable(UpdateInfo u, DevicePlatform platform) => platform == DevicePlatform.Linux ? LinuxUpdates.Matches(u.Id, u.Title.Trim()) : !LinuxUpdates.IsLinuxId(u.Id);
+
+    /// <summary>
+    /// Decides how a Windows update is described when devices disagree. One device must not be able to hide a security update from the rules, or to make
+    /// them approve something else, so the majority counts. If it is even, the more serious answer wins.
+    /// </summary>
+    private static async Task SettleAsync(BeaconDb db, Guid id)
+    {
+        if (await db.Updates.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id) is not { } update) return;
+        var stored = Claim.Of(update);
+        var votes = (await db.DevicePatches.Where(p => p.UpdateId == id && db.Devices.Any(d => d.Id == p.DeviceId && d.Status == DeviceStatus.Active && d.Platform == DevicePlatform.Windows))
+            .GroupBy(p => p.Claim).Select(g => new { g.Key, Count = g.Count() }).ToListAsync())
+            // Records from before 0.11 agree with what is stored, unless that was taken from the wrong system.
+            .Where(v => v.Key is not null || update.Platform == DevicePlatform.Windows)
+            .Select(v => (Claim: v.Key is null ? stored : JsonSerializer.Deserialize<Claim>(v.Key)!, v.Count)).ToList();
+        if (votes.Count == 0) return;
+        var kind = votes.GroupBy(v => (v.Claim.Category, v.Claim.Optional)).OrderByDescending(g => g.Sum(v => v.Count)).ThenByDescending(g => g.First().Claim.Serious).ThenBy(g => g.Key.Category, StringComparer.Ordinal).First();
+        // Titles differ between the languages of Windows, so they are counted apart.
+        var best = kind.GroupBy(v => v.Claim.Title).OrderByDescending(g => g.Sum(v => v.Count)).ThenByDescending(g => g.Key == stored.Title).ThenBy(g => g.Key, StringComparer.Ordinal).First()
+            .OrderByDescending(v => v.Count).First().Claim;
+        await db.Updates.Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Platform, DevicePlatform.Windows).SetProperty(u => u.Title, best.Title).SetProperty(u => u.Kb, best.Kb)
+            .SetProperty(u => u.Category, best.Category).SetProperty(u => u.Severity, best.Severity).SetProperty(u => u.SizeBytes, best.SizeBytes).SetProperty(u => u.ReleasedAt, best.ReleasedAt).SetProperty(u => u.Optional, best.Optional));
+    }
+
     public static async Task ReportAsync(BeaconDb db, Device device, PatchReport report)
     {
         var now = DateTimeOffset.UtcNow;
@@ -185,23 +224,22 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
             return;
         }
         device.PatchScanAt = now;
-        var missing = (report.Missing ?? []).Where(u => u.Id != Guid.Empty && !string.IsNullOrWhiteSpace(u.Title)).DistinctBy(u => u.Id).Take(1000).OrderBy(u => u.Id).ToList();
+        var missing = (report.Missing ?? []).Where(u => u.Id != Guid.Empty && !string.IsNullOrWhiteSpace(u.Title?.Replace("\0", "")) && Believable(u, device.Platform)).DistinctBy(u => u.Id).Take(1000).OrderBy(u => u.Id).ToList();
         await using var tx = await db.Database.BeginTransactionAsync();
         // Many devices report the same new update at the same time. The order above keeps them from blocking each other.
-        var known = (await db.Updates.Where(u => missing.Select(m => m.Id).Contains(u.Id)).Select(u => u.Id).ToListAsync()).ToHashSet();
-        foreach (var u in missing.Where(m => !known.Contains(m.Id)))
+        var known = await db.Updates.AsNoTracking().Where(u => missing.Select(m => m.Id).Contains(u.Id)).ToDictionaryAsync(u => u.Id);
+        foreach (var u in missing.Where(m => !known.ContainsKey(m.Id)))
         {
-            var category = UpdateCategories.All.Contains(u.Category) ? u.Category : UpdateCategories.Other;
-            var (title, kb, severity, size, released) = (AgentApi.Clean(u.Title, 300)!, AgentApi.Clean(u.Kb, 50), AgentApi.Clean(u.Severity, 50), Math.Max(0, u.SizeBytes), u.ReleasedAt?.ToUniversalTime());
+            var c = Claim.Of(u);
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO "Updates" ("Id", "Title", "Kb", "Category", "Severity", "SizeBytes", "ReleasedAt", "FirstSeenAt", "Optional", "Declined", "Platform")
-                VALUES ({u.Id}, {title}, {kb}, {category}, {severity}, {size}, {released}, {now}, {u.Optional}, false, {device.Platform.ToString()}) ON CONFLICT DO NOTHING
+                VALUES ({u.Id}, {c.Title}, {c.Kb}, {c.Category}, {c.Severity}, {c.SizeBytes}, {c.ReleasedAt}, {now}, {c.Optional}, false, {device.Platform.ToString()}) ON CONFLICT DO NOTHING
                 """);
         }
         if (device.Platform == DevicePlatform.Linux)
         {
             // Another device may have fewer packages of the same source, or the notice came later. The most serious answer counts.
-            foreach (var u in missing.Where(m => known.Contains(m.Id) && m.Category == UpdateCategories.Security))
+            foreach (var u in missing.Where(m => known.ContainsKey(m.Id) && m.Category == UpdateCategories.Security))
                 await db.Updates.Where(x => x.Id == u.Id && x.Platform == DevicePlatform.Linux && x.Category != UpdateCategories.Security)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.Category, UpdateCategories.Security).SetProperty(x => x.Severity, AgentApi.Clean(u.Severity, 50)).SetProperty(x => x.Kb, AgentApi.Clean(u.Kb, 50)));
             var old = now.AddDays(-180);
@@ -213,6 +251,7 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
         foreach (var u in missing)
         {
             if (!rows.Remove(u.Id, out var row)) db.DevicePatches.Add(row = new DevicePatch { DeviceId = device.Id, UpdateId = u.Id, FirstSeenAt = now });
+            if (device.Platform == DevicePlatform.Windows) row.Claim = JsonSerializer.Serialize(Claim.Of(u));
             // Until the restart, Windows may still list an update that is already installed.
             row.State = u.RestartNeeded || (row.State == PatchState.RestartNeeded && report.RestartPending) ? PatchState.RestartNeeded : PatchState.Missing;
         }
@@ -221,6 +260,13 @@ public sealed class PatchService(IServiceScopeFactory scopes, JobService jobs, S
             else if (row.State == PatchState.RestartNeeded && !report.RestartPending) (row.State, row.InstalledAt) = (PatchState.Installed, now);
         await db.SaveChangesAsync();
         await tx.CommitAsync();
+        // Afterwards and one by one, so that devices reporting at the same time cannot block each other. An update that was new a moment ago may
+        // have been entered by another device, with other words.
+        if (device.Platform != DevicePlatform.Windows) return;
+        var ids = missing.Select(m => m.Id).ToList();
+        var current = await db.Updates.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id);
+        foreach (var u in missing)
+            if (current.TryGetValue(u.Id, out var entry) && (entry.Platform != DevicePlatform.Windows || !Claim.Of(entry).SameAs(Claim.Of(u)))) await SettleAsync(db, u.Id);
     }
 
     /// <summary>Notes the outcome of each update. The caller saves.</summary>

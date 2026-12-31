@@ -31,6 +31,8 @@ public static class AdminApi
     public const string OperatorPolicy = "operator";
     public const string AdminPolicy = "admin";
     private const int MaxFailedLogins = 5;
+    /// <summary>Signing in again is needed after this time, also for someone who never stops working.</summary>
+    public static readonly TimeSpan MaxSession = TimeSpan.FromHours(12);
     private static readonly PasswordHasher<User> Hasher = new();
     private static readonly User Nobody = new() { Username = "", NormalizedUsername = "" };
     private static readonly string DummyHash = Hasher.HashPassword(Nobody, Guid.NewGuid().ToString());
@@ -39,6 +41,9 @@ public static class AdminApi
     {
         var open = app.MapGroup("/api");
         open.MapGet("/setup", async (BeaconDb db) => new { required = !await db.Users.AnyAsync() });
+        // For monitoring and for the install scripts. Says nothing about the server, because anyone may ask.
+        open.MapGet("/health", async (BeaconDb db, CancellationToken cancel) => await db.Database.CanConnectAsync(cancel) ? Results.Ok(new { status = "ok" })
+            : Results.Json(new { status = "The database does not answer." }, statusCode: StatusCodes.Status503ServiceUnavailable));
         open.MapPost("/setup", Setup).RequireRateLimiting("login");
         open.MapPost("/auth/login", Login).RequireRateLimiting("login");
 
@@ -48,7 +53,7 @@ public static class AdminApi
             u.Username, u.Role, directory = u.DirectoryId != null, mfa = u.MfaEnabledAt != null, mfaRequired = MfaApi.Required(options, u.Role), recoveryCodes = u.RecoveryCodeHashes.Count,
             limitedTo = u.Role == UserRole.Administrator || u.ScopeGroupIds == null ? null : db.Groups.Where(g => u.ScopeGroupIds.Contains(g.Id)).OrderBy(g => g.Name).Select(g => g.Name).ToList(),
         }).SingleAsync());
-        session.MapPost("/auth/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
+        session.MapPost("/auth/logout", async (BeaconDb db, HttpContext http) => { await EndSession(db, http); await http.SignOutAsync(); return Results.NoContent(); });
         session.MapPost("/auth/password", ChangePassword).RequireRateLimiting("login");
 
         var api = app.MapGroup("/api").RequireAuthorization();
@@ -110,7 +115,7 @@ public static class AdminApi
         var name = (request.Username ?? "").Replace("\0", "").Trim();
         if (name.Length > 256) name = name[..256];
         var normalized = name.ToLowerInvariant();
-        var user = await db.Users.SingleOrDefaultAsync(u => u.NormalizedUsername == normalized && u.DirectoryId == null);
+        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.NormalizedUsername == normalized && u.DirectoryId == null);
         // Always do the hash work, so response time does not reveal which accounts exist.
         var result = Hasher.VerifyHashedPassword(user ?? Nobody, user?.PasswordHash ?? DummyHash, request.Password ?? "");
         var now = DateTimeOffset.UtcNow;
@@ -129,15 +134,25 @@ public static class AdminApi
             if (domain.User.LockedUntil > now) return Problem(failed, 401);
             return await PasswordAccepted(db, http, domain.User, "Active Directory");
         }
+        // Read again and locked, so that guesses made at the same time are counted one after the other, and none gets in after the limit.
+        var checkedHash = user.PasswordHash;
+        await using var tx = await db.Database.BeginTransactionAsync();
+        user = await MfaApi.Lock(db, user.Id);
+        if (user is null) return Problem(failed, 401);
+        now = DateTimeOffset.UtcNow;
+        if (user.PasswordHash != checkedHash) result = PasswordVerificationResult.Failed; // Changed at this moment.
         if (user.Disabled || user.LockedUntil > now || result == PasswordVerificationResult.Failed)
         {
             if (!user.Disabled && !(user.LockedUntil > now)) CountFailure(db, user, http);
             db.AddAudit(name, "user.login-failed", ip: http.ClientIp());
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Problem(failed, 401);
         }
         if (result == PasswordVerificationResult.SuccessRehashNeeded) user.PasswordHash = Hasher.HashPassword(user, request.Password!);
-        return await PasswordAccepted(db, http, user, null);
+        var accepted = await PasswordAccepted(db, http, user, null);
+        await tx.CommitAsync();
+        return accepted;
     }
 
     private static async Task<IResult> PasswordAccepted(BeaconDb db, HttpContext http, User user, string? detail)
@@ -186,14 +201,32 @@ public static class AdminApi
         return Results.NoContent();
     }
 
-    public static Task SignIn(HttpContext http, User user) => http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity(
+    public static async Task SignIn(HttpContext http, User user)
+    {
+        var db = http.RequestServices.GetRequiredService<BeaconDb>();
+        var now = DateTimeOffset.UtcNow;
+        await EndSession(db, http); // After a new password or authenticator app, this browser gets a new session.
+        await db.Sessions.Where(s => s.ExpiresAt < now).ExecuteDeleteAsync();
+        var session = new UserSession { UserId = user.Id, ExpiresAt = now + MaxSession };
+        db.Sessions.Add(session);
+        await db.SaveChangesAsync();
+        await http.SignInAsync(Principal(user, session));
+    }
+
+    private static async Task EndSession(BeaconDb db, HttpContext http)
+    {
+        if (Guid.TryParse(http.User.FindFirstValue("session"), out var id)) await db.Sessions.Where(s => s.Id == id).ExecuteDeleteAsync();
+    }
+
+    private static ClaimsPrincipal Principal(User user, UserSession session) => new(new ClaimsIdentity(
     [
+        new Claim("session", session.Id.ToString()),
         new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
         new Claim(ClaimTypes.Name, user.Username),
         new Claim(ClaimTypes.Role, user.Role.ToString()),
         new Claim("stamp", user.SecurityStamp.ToString()),
         new Claim("directory", user.DirectoryId is null ? "false" : "true"),
-    ], CookieAuthenticationDefaults.AuthenticationScheme)));
+    ], CookieAuthenticationDefaults.AuthenticationScheme));
 
     private static readonly object FullAccess = new();
     public static bool HasFullAccess(AuthorizationHandlerContext context) => context.Resource is HttpContext http && http.Items[FullAccess] is true;
@@ -204,8 +237,10 @@ public static class AdminApi
         var db = context.HttpContext.RequestServices.GetRequiredService<BeaconDb>();
         _ = Guid.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var id);
         _ = Guid.TryParse(context.Principal?.FindFirstValue("stamp"), out var stamp);
-        var confirmed = DateTimeOffset.UtcNow - DirectoryService.MaxUnconfirmed;
-        var user = await db.Users.Where(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp
+        _ = Guid.TryParse(context.Principal?.FindFirstValue("session"), out var session);
+        var now = DateTimeOffset.UtcNow;
+        var confirmed = now - DirectoryService.MaxUnconfirmed;
+        var user = await db.Users.Where(u => u.Id == id && !u.Disabled && u.SecurityStamp == stamp && db.Sessions.Any(s => s.Id == session && s.UserId == id && s.ExpiresAt > now)
             && (u.DirectoryId == null || u.DirectoryCheckedAt > confirmed)).Select(u => new { u.Role, mfa = u.MfaEnabledAt != null, u.ScopeGroupIds }).SingleOrDefaultAsync();
         if (user is not null)
         {

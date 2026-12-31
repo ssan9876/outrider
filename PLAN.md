@@ -41,6 +41,10 @@ Status 2026-12-29: phases 1 to 9 are built. The product is called **Outrider**; 
   PostgreSQL 16 (0.10.2 and 0.10.3): install, restart, upgrade, jobs, software, agent updates, backups, refused restores, and a rebuild from only the backup with a new database
   password, after which both devices reconnected by themselves. It showed that the server could not write to the Windows event log before 0.10.3. **Not tested yet:** Arm64 Windows; WSUS; alert mail through a real mail server; apps offered to a group of a real domain; and two people signed in at the same moment.
 
+- **0.11.0** came out of a code review. Fixed: seven problems with updates, rings, approvals, sessions, sign-in, expired certificates and the agent port, and one that could leave a device without
+  further work; [CHANGELOG.md](CHANGELOG.md) lists them. New: CI, release builds, and an installer that undoes a failed upgrade. Tested on Ubuntu 24.04 (Arm64, in a container): install, upgrade
+  from 0.10.3 with its data, a broken version that damages the database, a failing backup, and removal.
+
 ## 1. Decisions
 
 | Topic | Decision |

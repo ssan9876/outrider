@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule: { interval: weekly }
+    groups: { dotnet: { patterns: ['Microsoft.*', 'System.*', 'Npgsql*'] } }
+  - package-ecosystem: npm
+    directory: /console
+    schedule: { interval: weekly }
+    groups: { console: { patterns: ['*'] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ['*'] } }

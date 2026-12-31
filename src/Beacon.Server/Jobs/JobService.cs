@@ -44,7 +44,7 @@ public sealed class JobService(IServiceScopeFactory scopes, WorkSignal signal, C
     /// <param name="approval">Whether a person started it, so that a large one needs a second person.</param>
     public async Task CreateAsync(BeaconDb db, Job job, List<(Guid Id, string Hostname)> devices, CancellationToken cancel, bool approval = false)
     {
-        if (job.Kind is JobKind.Action or JobKind.Deployment && approval && (await db.SettingsAsync()).ApprovalDevices is { } limit && (devices.Count >= limit || job.TargetJson is not null))
+        if (approval && (await db.SettingsAsync()).ApprovalDevices is { } limit && (devices.Count >= limit || job.TargetJson is not null))
         {
             var now = DateTimeOffset.UtcNow;
             job.AwaitingApproval = true;

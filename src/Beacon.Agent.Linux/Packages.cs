@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using Beacon.Contracts;
 using Microsoft.Extensions.Hosting.Systemd;
@@ -14,10 +12,9 @@ public sealed partial record SystemUpdate(UpdateInfo Info, List<PackageUpdate> P
 {
     private static readonly string[] Severities = ["Low", "Moderate", "Important", "Critical"];
 
-    /// <summary>The ID follows from the system, source and version, so every device calls the same update the same.</summary>
     public static List<SystemUpdate> Group(IEnumerable<PackageUpdate> packages, string system) =>
         [.. packages.GroupBy(p => (p.Source, Version: Rebuild().Replace(p.Version, ""))).Select(g => new SystemUpdate(new UpdateInfo(
-                Id(system, g.Key.Source, g.Key.Version), $"{g.Key.Source} {g.Key.Version} ({system})", g.Select(p => p.Advisory).FirstOrDefault(a => a is not null),
+                LinuxUpdates.Id(system, g.Key.Source, g.Key.Version), LinuxUpdates.Title(system, g.Key.Source, g.Key.Version), g.Select(p => p.Advisory).FirstOrDefault(a => a is not null),
                 g.Any(p => p.Security) ? UpdateCategories.Security : UpdateCategories.Other, g.Select(p => p.Severity).MaxBy(s => Array.IndexOf(Severities, s)),
                 g.Sum(p => p.Size), null, false, false), [.. g]))
             .OrderBy(u => u.Info.Title, StringComparer.Ordinal)];
@@ -25,14 +22,6 @@ public sealed partial record SystemUpdate(UpdateInfo Info, List<PackageUpdate> P
     /// <summary>Debian adds "+b1" when it compiles an unchanged source again for one architecture.</summary>
     [GeneratedRegex(@"\+b\d+$")]
     private static partial Regex Rebuild();
-
-    private static Guid Id(string system, string source, string version)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"outrider-linux-update\n{system}\n{source}\n{version}")).AsSpan(0, 16);
-        bytes[6] = (byte)(bytes[6] & 0x0F | 0x80); // Marks it as a made-up ID (version 8).
-        bytes[8] = (byte)(bytes[8] & 0x3F | 0x80);
-        return new Guid(bytes, bigEndian: true);
-    }
 }
 
 /// <summary>The system's own package tool. It chooses the sources, checks the signatures and does the work.</summary>

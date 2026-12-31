@@ -4,7 +4,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.10.3</Version>
+    <Version>0.11.0</Version>
+    <!-- Shown by Windows, and checked before anything is signed. -->
+    <Product>Outrider</Product>
+    <Company>Outrider</Company>
+    <Copyright>Copyright (c) 2026 ssan9876 and contributors. MIT License.</Copyright>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

@@ -89,6 +89,9 @@ public static class JobApi
         if (await db.Users.Where(u => u.ScopeGroupIds != null && u.ScopeGroupIds.Contains(id)).Select(u => u.Username).FirstOrDefaultAsync() is { } user)
             return AdminApi.Problem($"{user} is limited to this group. Change that first.", 409);
         if (await db.Settings.AnyAsync(s => s.AgentPilotGroupId == id)) return AdminApi.Problem("New agents are tested on this group first. Change that in Settings.", 409);
+        // Its devices would fall into the next ring that matches, with other rules for restarts.
+        if ((await db.Rings.AsNoTracking().ToListAsync()).Find(r => JsonSerializer.Deserialize<TargetSpec>(r.TargetJson)?.GroupId == id) is { } ring)
+            return AdminApi.Problem($"The patch ring {ring.Name} is for this group. Change or delete the ring first.", 409);
         db.Groups.Remove(group);
         db.AddAudit(http.Actor(), "group.deleted", group.Name, ip: http.ClientIp());
         await db.SaveChangesAsync();
@@ -204,7 +207,8 @@ public static class JobApi
             MaxConcurrent = question ? null : request.MaxConcurrent, StopAfterFailures = question ? null : request.StopAfterFailures, SignerPem = "",
         };
         db.AddAudit(http.Actor(), question ? "question.asked" : "action.started", name, $"{devices.Count:N0} {(devices.Count == 1 ? "device" : "devices")}. {text}", http.ClientIp());
-        await jobs.CreateAsync(db, job, devices, http.RequestAborted, approval: true);
+        // A question can hold any script, and it runs with full rights. Only the ones that come with the server are known to change nothing.
+        await jobs.CreateAsync(db, job, devices, http.RequestAborted, approval: !question || request.ScriptId is not null || request.BuiltIn is null);
         return Results.Ok(new { job.Id });
     }
 

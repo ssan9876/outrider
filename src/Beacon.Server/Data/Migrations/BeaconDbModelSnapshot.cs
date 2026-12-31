@@ -312,6 +312,9 @@ namespace Beacon.Server.Data.Migrations
                     b.Property<Guid>("UpdateId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Claim")
+                        .HasColumnType("text");
+
                     b.Property<string>("Error")
                         .HasColumnType("text");
 
@@ -1190,6 +1193,25 @@ namespace Beacon.Server.Data.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Beacon.Server.Data.UserSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("Sessions");
+                });
+
             modelBuilder.Entity("Beacon.Server.Data.DevicePatch", b =>
                 {
                     b.HasOne("Beacon.Server.Data.Device", null)
@@ -1243,6 +1265,15 @@ namespace Beacon.Server.Data.Migrations
                     b.HasOne("Beacon.Server.Data.Device", null)
                         .WithMany()
                         .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Beacon.Server.Data.UserSession", b =>
+                {
+                    b.HasOne("Beacon.Server.Data.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

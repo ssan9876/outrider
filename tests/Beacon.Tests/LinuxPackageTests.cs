@@ -24,7 +24,12 @@ public sealed class LinuxPackageTests(ServerFixture server) : JobTestBase(server
         return device;
     }
 
-    private static UpdateInfo Update(string category = "Security", string? kb = null) => new(Guid.NewGuid(), $"openssl {Guid.NewGuid():N} (Ubuntu 24.04)", kb, category, null, 1000, null, false, false);
+    private static UpdateInfo Update(string category = "Security", string? kb = null)
+    {
+        var version = $"{Guid.NewGuid():N}";
+        return new(LinuxUpdates.Id("Ubuntu 24.04", "openssl", version), LinuxUpdates.Title("Ubuntu 24.04", "openssl", version), kb, category, null, 1000, null, false, false);
+    }
+    private static UpdateInfo WindowsUpdate(string category = "Security", string? kb = null) => new(Guid.NewGuid(), $"Update {Guid.NewGuid():N}", kb, category, null, 1000, null, false, false);
     private static Task Report(TestDevice device, string? error = null, string? warning = null, params UpdateInfo[] missing) => device.Client.PostAsync("/agent/patches", new PatchReport([.. missing], false, null, null, error, warning), default);
     private Task Sweep(DateTimeOffset now) => Db(async db => { await Server.Services.GetRequiredService<PatchService>().SweepAsync(db, now, default); return 0; });
     private static DateTimeOffset NextWindow => new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero).AddDays(1).AddMinutes(125);
@@ -146,7 +151,7 @@ public sealed class LinuxPackageTests(ServerFixture server) : JobTestBase(server
         await windows.Client.PostAsync<CheckInRequest, CheckInResponse>("/agent/checkin", new CheckInRequest("BOTH-WIN", "0.8.0", null, null, null), default);
         var linux = await Linux("BOTH-LNX");
         var old = await Linux("BOTH-OLD", "0.9.0");
-        UpdateInfo kb = Update(kb: "KB1"), package = Update(), other = Update("Other");
+        UpdateInfo kb = WindowsUpdate(kb: "KB1"), package = Update(), other = Update("Other");
         await Report(windows, missing: kb);
         await Report(linux, missing: [package, other]);
         await Report(old, missing: [package]);
@@ -177,7 +182,7 @@ public sealed class LinuxPackageTests(ServerFixture server) : JobTestBase(server
     public async Task A_ring_can_approve_every_Linux_update()
     {
         TestDevice linux = await Linux("AUTO-LNX"), windows = await Device("AUTO-WIN");
-        UpdateInfo other = Update("Other"), kb = Update("Other", "KB2");
+        UpdateInfo other = Update("Other"), kb = WindowsUpdate("Other", "KB2");
         await Report(linux, missing: other);
         await Report(windows, missing: kb);
         var ring = await Ring("All of Linux", "AUTO-", linux: true);

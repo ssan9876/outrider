@@ -37,6 +37,15 @@ public sealed class User
     public List<string> RecoveryCodeHashes { get; set; } = [];
 }
 
+/// <summary>A signed-in browser. Without its row a session cookie is worthless, so signing out also ends copies of the cookie.</summary>
+public sealed class UserSession
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    /// <summary>The end, however busy the session is.</summary>
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
 public sealed class EnrollmentKey
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
@@ -256,6 +265,8 @@ public sealed class DevicePatch
     public DateTimeOffset? InstalledAt { get; set; }
     /// <summary>Why the last attempt failed.</summary>
     public string? Error { get; set; }
+    /// <summary>How this device described the update, as JSON. Devices can disagree, and then most of them decide. Null in records from before 0.11.</summary>
+    public string? Claim { get; set; }
 }
 
 /// <summary>Something that can be installed or removed. Deployments copy what they need, so later changes do not affect them.</summary>

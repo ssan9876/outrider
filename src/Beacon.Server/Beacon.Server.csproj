@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
+    <AssemblyTitle>Outrider server</AssemblyTitle>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>beacon-server</AssemblyName>
     <RootNamespace>Beacon.Server</RootNamespace>

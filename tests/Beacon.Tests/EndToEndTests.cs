@@ -5,6 +5,9 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Beacon.Agent;
 using Beacon.Contracts;
+using Beacon.Server.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Beacon.Tests;
 
@@ -120,6 +123,49 @@ public sealed class EndToEndTests(ServerFixture server) : IClassFixture<ServerFi
             .CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1));
         await Assert.ThrowsAnyAsync<HttpRequestException>(() => new ServerClient(config.ServerUrl, config.ServerCaPem, forged)
             .PostAsync("/agent/checkin", new CheckInRequest("X", "0", null, null, null), default));
+    }
+
+    [Fact]
+    public async Task Requests_without_a_certificate_are_refused_before_they_are_read()
+    {
+        using var stranger = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator })
+            { BaseAddress = new Uri($"https://localhost:{server.AgentPort}") };
+        Task<HttpResponseMessage> Post(string path, string body) => stranger.PostAsync(path, new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        // Reading it would give 400.
+        foreach (var path in new[] { "/agent/checkin", "/agent/inventory", "/agent/patches", "/agent/portal", "/AGENT/Checkin", "/agent/anything" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await Post(path, "{broken")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post("/agent/enroll", "{broken")).StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await Post("/agent/enroll", $"{{\"hostname\":\"{new string('a', 100_000)}\"}}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Signing_out_ends_copies_of_the_cookie_but_not_other_sessions()
+    {
+        using var raw = new HttpClient(new HttpClientHandler { UseCookies = false, ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator })
+            { BaseAddress = new Uri($"https://localhost:{server.ConsolePort}") };
+        raw.DefaultRequestHeaders.Add("X-Beacon", "1");
+        async Task<string> SignIn() => (await raw.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = ServerFixture.AdminPassword })).Headers.GetValues("Set-Cookie").First().Split(';')[0];
+        async Task<HttpStatusCode> Call(HttpMethod method, string path, string cookie)
+        {
+            using var request = new HttpRequestMessage(method, path) { Headers = { { "Cookie", cookie } } };
+            return (await raw.SendAsync(request)).StatusCode;
+        }
+        var (one, two) = (await SignIn(), await SignIn());
+        Assert.Equal(HttpStatusCode.OK, await Call(HttpMethod.Get, "/api/auth/me", one));
+        Assert.Equal(HttpStatusCode.NoContent, await Call(HttpMethod.Post, "/api/auth/logout", one));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Call(HttpMethod.Get, "/api/auth/me", one));
+        Assert.Equal(HttpStatusCode.OK, await Call(HttpMethod.Get, "/api/auth/me", two));
+        // Being busy does not extend a session for ever.
+        await using (var scope = server.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<BeaconDb>().Sessions.Where(s => s.ExpiresAt > DateTimeOffset.UtcNow).OrderByDescending(s => s.ExpiresAt).Take(1).ExecuteUpdateAsync(s => s.SetProperty(x => x.ExpiresAt, DateTimeOffset.UtcNow));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Call(HttpMethod.Get, "/api/auth/me", two));
+    }
+
+    [Fact]
+    public async Task Health_is_open_and_says_nothing_about_the_server()
+    {
+        using var client = server.Browser(sendHeader: false);
+        Assert.Equal("{\"status\":\"ok\"}", await client.GetStringAsync("/api/health"));
     }
 
     [Fact]
