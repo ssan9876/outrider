@@ -30,7 +30,7 @@ jobs:
       - name: Test domain (Samba)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends samba samba-ad-dc ldb-tools winbind python3-samba
+          sudo apt-get install -y -qq --no-install-recommends samba samba-ad-dc samba-ad-provision ldb-tools winbind python3-samba
           sudo systemctl disable --now smbd nmbd winbind samba-ad-dc 2>/dev/null || true
           sudo bash deploy/test-domain.sh start
       - name: Tests
