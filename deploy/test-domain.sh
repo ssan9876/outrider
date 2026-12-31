@@ -15,7 +15,8 @@ create() {
   password() { echo "Aa1-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"; }
   local admin reader user; admin=$(password); reader=$(password); user=$(password)
   ip netns exec $ns samba-tool domain provision --targetdir=$dir --realm=BEACON.TEST --domain=BEACONTEST --server-role=dc \
-    --dns-backend=NONE --host-name=dc1 --host-ip=$ip --adminpass="$admin" --option="interfaces=lo $ip" --option="bind interfaces only=yes" >$dir/provision.log 2>&1
+    --dns-backend=NONE --host-name=dc1 --host-ip=$ip --adminpass="$admin" --option="interfaces=lo $ip" --option="bind interfaces only=yes" >$dir/provision.log 2>&1 \
+    || { tail -20 $dir/provision.log >&2; exit 1; }
   sed -i '/^\[global\]/a\	server services = ldap, cldap, kdc, winbindd, drepl\n\ttls keyfile = '$dir'/dc.key\n\ttls certfile = '$dir'/dc.crt\n\ttls cafile = '$dir'/ca.crt' $conf
   ( cd $dir; umask 077
     openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 3650 -subj "/DC=test/DC=beacon/CN=beacon-test-CA" -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
