@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0 (not released yet)
+## 0.11.0 (2026-12-30)
 
 ### Upgrade notes
 - Everyone has to sign in again once after the upgrade.

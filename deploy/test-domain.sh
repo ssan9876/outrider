@@ -15,7 +15,8 @@ create() {
   password() { echo "Aa1-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"; }
   local admin reader user; admin=$(password); reader=$(password); user=$(password)
   ip netns exec $ns samba-tool domain provision --targetdir=$dir --realm=BEACON.TEST --domain=BEACONTEST --server-role=dc \
-    --dns-backend=NONE --host-name=dc1 --host-ip=$ip --adminpass="$admin" --option="interfaces=lo $ip" --option="bind interfaces only=yes" >$dir/provision.log 2>&1
+    --dns-backend=NONE --host-name=dc1 --host-ip=$ip --adminpass="$admin" --option="interfaces=lo $ip" --option="bind interfaces only=yes" >$dir/provision.log 2>&1 \
+    || { tail -20 $dir/provision.log >&2; exit 1; }
   sed -i '/^\[global\]/a\	server services = ldap, cldap, kdc, winbindd, drepl\n\ttls keyfile = '$dir'/dc.key\n\ttls certfile = '$dir'/dc.crt\n\ttls cafile = '$dir'/ca.crt' $conf
   ( cd $dir; umask 077
     openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 3650 -subj "/DC=test/DC=beacon/CN=beacon-test-CA" -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
@@ -54,7 +55,7 @@ P
 
 case "${1:-start}" in
   start)
-    command -v samba-tool >/dev/null && command -v ldbmodify >/dev/null || { echo "Install the samba, samba-ad-dc and ldb-tools packages first." >&2; exit 1; }
+    command -v samba-tool >/dev/null && command -v ldbmodify >/dev/null || { echo "Install the samba, samba-ad-dc, samba-ad-provision and ldb-tools packages first." >&2; exit 1; }
     if ! ip netns list | grep -qw $ns; then
       ip netns add $ns; ip link add beacon-ad0 type veth peer name eth0 netns $ns
       ip addr add 10.77.0.1/24 dev beacon-ad0; ip link set beacon-ad0 up
