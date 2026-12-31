@@ -14,7 +14,7 @@
     <EmbeddedResource Include="Portal/portal.css" LogicalName="portal/portal.css" />
     <EmbeddedResource Include="Portal/portal.js" LogicalName="portal/portal.js" />
     <ProjectReference Include="../Beacon.Contracts/Beacon.Contracts.csproj" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
-    <PackageReference Include="System.Management" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
+    <PackageReference Include="System.Management" Version="11.0.1" />
   </ItemGroup>
 </Project>
